@@ -1,0 +1,38 @@
+color={{ bg_strip }}
+font={{ display }}
+font-size={{ display-size-large }}
+daemonize
+ignore-empty-password
+show-failed-attempts
+indicator-caps-lock
+indicator-idle-visible
+indicator-radius=88
+indicator-thickness=4
+inside-color={{ bg_strip }}
+inside-clear-color={{ bg_strip }}
+inside-caps-lock-color={{ bg_strip }}
+inside-ver-color={{ raise_strip }}
+inside-wrong-color={{ fg_strip }}
+ring-color={{ line_strip }}
+ring-clear-color={{ line_strip }}
+ring-caps-lock-color={{ fg-2_strip }}
+ring-ver-color={{ fg_strip }}
+ring-wrong-color={{ fg_strip }}
+line-color={{ bg_strip }}
+line-clear-color={{ bg_strip }}
+line-caps-lock-color={{ bg_strip }}
+line-ver-color={{ bg_strip }}
+line-wrong-color={{ bg_strip }}
+text-color={{ fg_strip }}
+text-clear-color={{ fg_strip }}
+text-caps-lock-color={{ fg_strip }}
+text-ver-color={{ fg_strip }}
+text-wrong-color={{ bg_strip }}
+key-hl-color={{ fg_strip }}
+bs-hl-color={{ fg-2_strip }}
+caps-lock-key-hl-color={{ fg_strip }}
+caps-lock-bs-hl-color={{ fg-2_strip }}
+separator-color={{ bg_strip }}
+layout-bg-color={{ bg_strip }}
+layout-border-color={{ line_strip }}
+layout-text-color={{ fg-2_strip }}
