@@ -1,0 +1,5 @@
+#!/bin/sh
+set -a
+. /usr/share/solanum/desktop/keyboard.sh
+set +a
+exec weston --shell=kiosk "$@"
