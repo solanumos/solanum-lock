@@ -301,7 +301,7 @@ Rectangle {
 
       Text {
         anchors.horizontalCenter: parent.horizontalCenter
-        text: root.layoutName ? "\u{f030c} " + root.layoutName : " "
+        text: root.layoutName ? "Keyboard: " + root.layoutName : " "
         color: root.muted
         font.family: root.fontFamily
         font.pixelSize: root.size(16)
@@ -357,7 +357,7 @@ Rectangle {
     Repeater {
       id: actions
 
-      model: [["\u{f04b2}", sddm.canSuspend, "suspend", "Sleep"], ["\u{f0709}", sddm.canReboot, "reboot", "Restart"], ["\u{f0425}", sddm.canPowerOff, "powerOff", "Shut down"]]
+      model: [[sddm.canSuspend, "suspend", "Sleep"], [sddm.canReboot, "reboot", "Restart"], [sddm.canPowerOff, "powerOff", "Shut down"]]
 
       Rectangle {
         id: action
@@ -366,12 +366,12 @@ Rectangle {
         required property int index
         readonly property bool lit: activeFocus || hover.containsMouse
 
-        visible: modelData[1]
-        width: root.size(96)
-        height: root.size(72)
-        color: "transparent"
+        visible: modelData[0]
+        width: word.implicitWidth + root.size(32)
+        height: word.implicitHeight + root.size(16)
+        color: lit ? root.foreground : root.background
         border.color: root.foreground
-        border.width: activeFocus ? 2 : 0
+        border.width: 2
         Keys.onLeftPressed: power.step(index, -1)
         Keys.onRightPressed: power.step(index, 1)
         Keys.onReturnPressed: press()
@@ -382,28 +382,18 @@ Rectangle {
         Keys.onEscapePressed: password.forceActiveFocus()
 
         function press() {
-          sddm[modelData[2]]();
+          sddm[modelData[1]]();
         }
 
         Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.top: parent.top
-          anchors.topMargin: 8
-          text: action.modelData[0]
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: root.size(26)
-        }
+          id: word
 
-        Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: 8
-          visible: action.lit
-          text: action.modelData[3]
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: root.size(14)
+          anchors.centerIn: parent
+          text: action.modelData[2].toUpperCase()
+          color: action.lit ? root.background : root.foreground
+          font.family: root.displayFamily
+          font.pixelSize: root.size(11)
+          font.letterSpacing: root.size(11) * 0.08
         }
 
         MouseArea {
@@ -551,14 +541,14 @@ Rectangle {
     Rectangle {
       id: button
 
-      readonly property bool lit: activeFocus || hovered.containsMouse
+      readonly property bool lit: activeFocus || hovered.containsMouse || access.open
 
       objectName: "access"
-      width: root.size(136)
-      height: root.size(72)
-      color: "transparent"
+      width: label.implicitWidth + root.size(32)
+      height: label.implicitHeight + root.size(16)
+      color: lit ? root.foreground : root.background
       border.color: root.foreground
-      border.width: activeFocus ? 2 : 0
+      border.width: 2
       Keys.onReturnPressed: press()
       Keys.onEnterPressed: press()
       Keys.onSpacePressed: press()
@@ -574,24 +564,14 @@ Rectangle {
       }
 
       Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 8
-        text: "\uf29a"
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(26)
-      }
+        id: label
 
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        visible: button.lit || access.open
-        text: "Accessibility"
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(14)
+        anchors.centerIn: parent
+        text: "ACCESSIBILITY"
+        color: button.lit ? root.background : root.foreground
+        font.family: root.displayFamily
+        font.pixelSize: root.size(11)
+        font.letterSpacing: root.size(11) * 0.08
       }
 
       MouseArea {
