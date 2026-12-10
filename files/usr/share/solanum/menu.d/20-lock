@@ -1,2 +1,2 @@
 System	Lock	solanum-lock
-System	Switch user	gdbus call --system --dest org.freedesktop.DisplayManager --object-path "$XDG_SEAT_PATH" --method org.freedesktop.DisplayManager.Seat.SwitchToGreeter	test -n "$XDG_SEAT_PATH"
+System	Switch user	solanum-lock && gdbus call --system --dest org.freedesktop.DisplayManager --object-path "$XDG_SEAT_PATH" --method org.freedesktop.DisplayManager.Seat.SwitchToGreeter	test -n "$XDG_SEAT_PATH"
