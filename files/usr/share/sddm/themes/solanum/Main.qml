@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 
 Rectangle {
   id: root
@@ -133,22 +132,6 @@ Rectangle {
     source: config.wallpaper ? Qt.resolvedUrl(config.wallpaper) : ""
     fillMode: Image.PreserveAspectCrop
     asynchronous: true
-  }
-
-  MultiEffect {
-    anchors.fill: parent
-    source: wallpaper
-    visible: !root.contrast && wallpaper.status === Image.Ready
-    blurEnabled: true
-    blur: 1.0
-    blurMax: 48
-  }
-
-  Rectangle {
-    anchors.fill: parent
-    visible: !root.contrast && wallpaper.status === Image.Ready
-    color: "black"
-    opacity: 0.4
   }
 
   Column {
