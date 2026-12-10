@@ -8,13 +8,14 @@ Rectangle {
   readonly property bool contrast: chosen.contrast
   readonly property real textScale: chosen.larger ? 1.5 : 1
   readonly property real keyScale: Math.max(0.5, Math.min(textScale, (height - size(320)) / 276))
-  readonly property color background: contrast ? "#000000" : config.background || "#1e1e2e"
-  readonly property color foreground: contrast ? "#ffffff" : config.foreground || "#cdd6f4"
-  readonly property color accent: contrast ? "#ffff00" : config.accent || "#89b4fa"
-  readonly property color fail: contrast ? "#ff6e6e" : config.fail || "#f38ba8"
-  readonly property color muted: contrast ? root.foreground : Qt.alpha(root.foreground, 0.6)
-  readonly property string fontFamily: config.font || "monospace"
-  readonly property string displayFamily: Qt.fontFamilies().includes("Departure Mono") ? "Departure Mono" : root.fontFamily
+  readonly property color background: config.background || "#000000"
+  readonly property color foreground: config.foreground || "#FFFFFF"
+  readonly property color muted: contrast ? root.foreground : config.muted || "#A3A3A3"
+  readonly property color panel: contrast ? root.background : config.panel || "#0E0E0E"
+  readonly property color line: contrast ? root.foreground : config.line || "#2E2E2E"
+  readonly property string fontFamily: config.body || "IBM Plex Sans"
+  readonly property string codeFamily: config.code || "JetBrains Mono"
+  readonly property string displayFamily: config.display || "Departure Mono"
   readonly property string timeFormat: config.clock === "12h" ? "h:mm AP" : "HH:mm"
   property int userIndex: userModel.lastIndex >= 0 ? userModel.lastIndex : 0
   readonly property var currentUser: users.count > 0 ? users.itemAt(Math.min(userIndex, users.count - 1)) : null
@@ -201,8 +202,8 @@ Rectangle {
         visible: root.typed
         width: root.size(320)
         height: root.size(44)
-        color: Qt.alpha(root.background, 0.8)
-        border.color: typedName.activeFocus ? root.accent : root.muted
+        color: root.panel
+        border.color: typedName.activeFocus ? root.foreground : root.line
         border.width: 2
 
         TextField {
@@ -214,7 +215,7 @@ Rectangle {
           horizontalAlignment: TextInput.AlignHCenter
           inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
           color: root.foreground
-          font.family: root.fontFamily
+          font.family: root.codeFamily
           font.pixelSize: root.size(18)
           background: Item {}
           onTextEdited: root.failed = false
@@ -230,9 +231,8 @@ Rectangle {
           anchors.centerIn: parent
           visible: typedName.text === ""
           text: "Name"
-          color: root.foreground
-          opacity: root.contrast ? 1 : 0.5
-          font.family: root.fontFamily
+          color: root.muted
+          font.family: root.codeFamily
           font.pixelSize: root.size(18)
         }
       }
@@ -253,7 +253,7 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         visible: !root.typed
         text: root.currentUser ? root.currentUser.shown : root.userName
-        color: Qt.alpha(root.foreground, 0.8)
+        color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: root.size(18)
 
@@ -280,8 +280,8 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         width: root.size(320)
         height: root.size(56)
-        color: Qt.alpha(root.background, 0.8)
-        border.color: root.failed ? root.fail : password.activeFocus ? root.accent : root.muted
+        color: root.panel
+        border.color: root.failed || password.activeFocus ? root.foreground : root.line
         border.width: 2
 
         TextField {
@@ -296,7 +296,7 @@ Rectangle {
           horizontalAlignment: TextInput.AlignHCenter
           cursorVisible: activeFocus && text !== ""
           color: root.foreground
-          font.family: root.fontFamily
+          font.family: root.codeFamily
           font.pixelSize: root.size(20)
           background: Item {}
           onTextEdited: root.failed = false
@@ -310,9 +310,8 @@ Rectangle {
           anchors.centerIn: parent
           visible: password.text === ""
           text: "Password"
-          color: root.foreground
-          opacity: root.contrast ? 1 : 0.5
-          font.family: root.fontFamily
+          color: root.muted
+          font.family: root.codeFamily
           font.pixelSize: root.size(20)
         }
       }
@@ -331,7 +330,7 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: [root.failed ? "Wrong password · try " + root.tries : "", keyboard.capsLock ? "Caps Lock is on" : ""].filter(Boolean).join(" · ") || " "
-        color: root.failed ? root.fail : root.foreground
+        color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: root.size(16)
       }
@@ -388,7 +387,7 @@ Rectangle {
         width: root.size(96)
         height: root.size(72)
         color: "transparent"
-        border.color: root.accent
+        border.color: root.foreground
         border.width: activeFocus ? 2 : 0
         Keys.onLeftPressed: power.step(index, -1)
         Keys.onRightPressed: power.step(index, 1)
@@ -408,7 +407,7 @@ Rectangle {
           anchors.top: parent.top
           anchors.topMargin: 8
           text: action.modelData[0]
-          color: action.lit ? root.accent : root.foreground
+          color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: root.size(26)
         }
@@ -447,8 +446,9 @@ Rectangle {
     target: password
     ink: root.foreground
     paper: root.background
-    accent: root.accent
-    family: root.fontFamily
+    panel: root.panel
+    line: root.line
+    family: root.displayFamily
     factor: root.keyScale
     onTyped: root.failed = false
     onEntered: root.login()
@@ -503,8 +503,8 @@ Rectangle {
             objectName: modelData[0]
             width: Math.min(root.size(260), (root.width - root.size(320)) / 2 - 48)
             height: root.size(44)
-            color: on ? root.foreground : Qt.alpha(root.background, 0.8)
-            border.color: root.accent
+            color: on ? root.foreground : root.panel
+            border.color: root.foreground
             border.width: activeFocus ? 2 : 0
             Keys.onUpPressed: access.show(index - 1)
             Keys.onDownPressed: index === choices.count - 1 ? button.forceActiveFocus() : access.show(index + 1)
@@ -574,7 +574,7 @@ Rectangle {
       width: root.size(136)
       height: root.size(72)
       color: "transparent"
-      border.color: root.accent
+      border.color: root.foreground
       border.width: activeFocus ? 2 : 0
       Keys.onReturnPressed: press()
       Keys.onEnterPressed: press()
@@ -595,7 +595,7 @@ Rectangle {
         anchors.top: parent.top
         anchors.topMargin: 8
         text: "\uf29a"
-        color: button.lit || access.open ? root.accent : root.foreground
+        color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: root.size(26)
       }

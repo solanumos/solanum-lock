@@ -6,7 +6,8 @@ Rectangle {
   property Item target
   property color ink: "white"
   property color paper: "black"
-  property color accent: "white"
+  property color panel: "black"
+  property color line: "white"
   property string family: "monospace"
   property real factor: 1
   property bool shifted: false
@@ -37,8 +38,8 @@ Rectangle {
 
   implicitWidth: rows.implicitWidth + 2 * gap
   implicitHeight: rows.implicitHeight + 2 * gap
-  color: Qt.alpha(paper, 0.9)
-  border.color: Qt.alpha(ink, 0.3)
+  color: paper
+  border.color: line
 
   component Key: Rectangle {
     id: key
@@ -51,8 +52,8 @@ Rectangle {
 
     width: keys.unit * span + (Math.ceil(span) - 1) * keys.gap
     height: keys.unit
-    color: area.pressed || lit ? keys.accent : Qt.alpha(keys.ink, 0.12)
-    border.color: Qt.alpha(keys.ink, 0.3)
+    color: area.pressed || lit ? keys.ink : keys.panel
+    border.color: keys.line
 
     Text {
       anchors.centerIn: parent
