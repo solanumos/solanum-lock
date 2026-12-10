@@ -20,7 +20,8 @@ Rectangle {
   readonly property var currentUser: users.count > 0 ? users.itemAt(Math.min(userIndex, users.count - 1)) : null
   readonly property bool typed: config.login === "name"
   readonly property string userName: typed ? typedName.text.trim() : currentUser ? currentUser.login : userModel.lastUser
-  readonly property int sessionIndex: sessionModel.lastIndex >= 0 ? sessionModel.lastIndex : 0
+  property int solanumSession: -1
+  readonly property int sessionIndex: !userModel.lastUser && solanumSession >= 0 ? solanumSession : Math.max(sessionModel.lastIndex, 0)
   readonly property var layout: keyboard.layouts && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   property bool failed: false
@@ -106,6 +107,20 @@ Rectangle {
     running: true
     repeat: true
     onTriggered: root.now = new Date()
+  }
+
+  Repeater {
+    model: sessionModel
+
+    delegate: Item {
+      required property int index
+      required property string file
+
+      Component.onCompleted: {
+        if (file.endsWith("solanum.desktop"))
+          root.solanumSession = index;
+      }
+    }
   }
 
   Repeater {
