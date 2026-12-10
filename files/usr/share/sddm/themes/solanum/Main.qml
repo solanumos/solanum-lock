@@ -280,7 +280,7 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         width: root.size(320)
         height: root.size(56)
-        color: root.panel
+        color: root.failed ? root.foreground : root.panel
         border.color: root.failed || password.activeFocus ? root.foreground : root.line
         border.width: 2
 
@@ -295,7 +295,7 @@ Rectangle {
           passwordCharacter: "•"
           horizontalAlignment: TextInput.AlignHCenter
           cursorVisible: activeFocus && text !== ""
-          color: root.foreground
+          color: root.failed ? root.background : root.foreground
           font.family: root.codeFamily
           font.pixelSize: root.size(20)
           background: Item {}
@@ -310,7 +310,7 @@ Rectangle {
           anchors.centerIn: parent
           visible: password.text === ""
           text: "Password"
-          color: root.muted
+          color: root.failed ? root.background : root.muted
           font.family: root.codeFamily
           font.pixelSize: root.size(20)
         }
