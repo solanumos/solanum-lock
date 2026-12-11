@@ -1,0 +1,17 @@
+[package]
+name = "solanum-lock"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+solanum-common = { path = "../solanum-common", features = ["pixels", "bus"] }
+libc = "0.2.169"
+zeroize = "1.8.1"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

@@ -1,7 +1,7 @@
 Package: solanum-lock
-Architecture: all
+Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
+Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-lock
