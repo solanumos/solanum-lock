@@ -16,11 +16,13 @@ use crate::clock::{self, Time};
 use crate::guard;
 use crate::pipe;
 use crate::secret::Secret;
+use crate::settings::{Clock, Settings};
 use crate::state::{self, State};
 use crate::text;
 use crate::you;
 
 const LARGE: u32 = 88;
+const SMALL: u32 = 44;
 const HEADING: u32 = 22;
 const BODY: u32 = 16;
 const GAP: i32 = 11;
@@ -196,6 +198,7 @@ struct Row {
 
 pub struct Screen {
     shared: Arc<Shared>,
+    settings: Settings,
     colours: Colours,
     secret: Secret,
     request: File,
@@ -213,6 +216,7 @@ impl Screen {
         let theme = Theme::current();
         Ok(Screen {
             shared,
+            settings: Settings::load(),
             colours: Colours {
                 bg: theme.colour("bg"),
                 fg: theme.colour("fg"),
@@ -331,26 +335,44 @@ impl Screen {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![
-            Row {
+        let mut rows = Vec::new();
+        let size = match self.settings.clock {
+            Clock::Large => Some(LARGE),
+            Clock::Small => Some(SMALL),
+            Clock::Hidden => None,
+        };
+        if let Some(size) = size {
+            rows.push(Row {
                 face: Face::Display,
-                size: LARGE,
+                size,
                 text: self.time.clock.clone(),
                 colour: self.colours.fg,
-            },
-            Row {
+            });
+        }
+        if self.settings.date {
+            rows.push(Row {
                 face: Face::Display,
                 size: HEADING,
                 text: self.time.date.clone(),
                 colour: self.colours.fg,
-            },
-            Row {
+            });
+        }
+        if self.settings.name && !self.name.is_empty() {
+            rows.push(Row {
                 face: Face::Display,
                 size: HEADING,
                 text: self.name.clone(),
                 colour: self.colours.fg,
-            },
-        ];
+            });
+        }
+        if !self.settings.message.is_empty() {
+            rows.push(Row {
+                face: Face::Body,
+                size: BODY,
+                text: self.settings.message.clone(),
+                colour: self.colours.muted,
+            });
+        }
         rows.retain(|row| !row.text.is_empty());
         rows
     }

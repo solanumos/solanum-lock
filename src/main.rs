@@ -5,6 +5,7 @@ mod pam;
 mod pipe;
 mod screen;
 mod secret;
+mod settings;
 mod state;
 mod text;
 mod you;
