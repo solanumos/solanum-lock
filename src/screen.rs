@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use solanum_common::pixels::{
     self, Act, Canvas, Face, Input, Key, Keysym, Place, Program, Rect, Sender,
@@ -17,7 +17,7 @@ use crate::feeds;
 use crate::guard;
 use crate::pipe;
 use crate::secret::Secret;
-use crate::settings::{Clock, Settings};
+use crate::settings::{Clock, Notes, Settings};
 use crate::state::{self, State};
 use crate::text;
 use crate::you;
@@ -47,6 +47,7 @@ pub enum Message {
     Gone,
     Battery(Option<String>),
     Track(Option<String>),
+    Notes(Vec<String>),
     Layout(Option<String>),
 }
 
@@ -209,6 +210,7 @@ pub struct Screen {
     secret: Secret,
     request: File,
     answer: Option<File>,
+    started: SystemTime,
     name: String,
     time: Time,
     pending: bool,
@@ -218,6 +220,7 @@ pub struct Screen {
     unlocking: bool,
     battery: Option<String>,
     track: Option<String>,
+    notes: Vec<String>,
     layout: Option<String>,
 }
 
@@ -235,6 +238,7 @@ impl Screen {
             secret: Secret::new()?,
             request,
             answer: Some(answer),
+            started: SystemTime::now(),
             name: text::line(&you::called(), NAME),
             time: clock::now(),
             pending: false,
@@ -244,6 +248,7 @@ impl Screen {
             unlocking: false,
             battery: None,
             track: None,
+            notes: Vec::new(),
             layout: None,
         })
     }
@@ -393,7 +398,16 @@ impl Screen {
     }
 
     fn below(&self) -> Vec<Row> {
-        let mut rows: Vec<Row> = Vec::new();
+        let mut rows: Vec<Row> = self
+            .notes
+            .iter()
+            .map(|note| Row {
+                face: Face::Body,
+                size: BODY,
+                text: note.clone(),
+                colour: self.colours.muted,
+            })
+            .collect();
         if let Some(track) = &self.track {
             rows.push(Row {
                 face: Face::Body,
@@ -581,6 +595,9 @@ impl Program for Screen {
         if self.settings.track {
             feeds::track(sender.clone());
         }
+        if self.settings.notes != Notes::Hidden {
+            feeds::notes(sender.clone(), self.settings.notes, self.started);
+        }
         if self.settings.layout {
             feeds::layout(sender);
         }
@@ -618,6 +635,7 @@ impl Program for Screen {
             }
             Message::Battery(line) => self.battery = line,
             Message::Track(line) => self.track = line,
+            Message::Notes(lines) => self.notes = lines,
             Message::Layout(line) => self.layout = line,
         }
         Act::REDRAW

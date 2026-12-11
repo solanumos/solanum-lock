@@ -11,6 +11,13 @@ pub enum Clock {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notes {
+    Count,
+    Text,
+    Hidden,
+}
+
 pub struct Settings {
     pub clock: Clock,
     pub date: bool,
@@ -20,6 +27,7 @@ pub struct Settings {
     pub caps_lock: bool,
     pub battery: bool,
     pub track: bool,
+    pub notes: Notes,
 }
 
 impl Settings {
@@ -30,6 +38,11 @@ impl Settings {
             Some("none") => Clock::Hidden,
             _ => Clock::Large,
         };
+        let notes = match conf.word("notes", &["count", "text", "none"]).as_deref() {
+            Some("text") => Notes::Text,
+            Some("none") => Notes::Hidden,
+            _ => Notes::Count,
+        };
         Settings {
             clock,
             date: conf.yes("date").unwrap_or(true),
@@ -39,6 +52,7 @@ impl Settings {
             caps_lock: conf.yes("caps_lock").unwrap_or(true),
             battery: conf.yes("battery").unwrap_or(true),
             track: conf.yes("track").unwrap_or(true),
+            notes,
         }
     }
 }
