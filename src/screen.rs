@@ -28,6 +28,7 @@ const HEADING: u32 = 22;
 const LABEL: u32 = 11;
 const BODY: u32 = 16;
 const GAP: i32 = 11;
+const MARGIN: i32 = 44;
 const FIELD: i32 = 352;
 const DOT: i32 = 8;
 const NAME: usize = 60;
@@ -44,6 +45,8 @@ pub struct Wiring {
 pub enum Message {
     Answer(bool),
     Gone,
+    Battery(Option<String>),
+    Track(Option<String>),
     Layout(Option<String>),
 }
 
@@ -213,6 +216,8 @@ pub struct Screen {
     full: bool,
     caps: bool,
     unlocking: bool,
+    battery: Option<String>,
+    track: Option<String>,
     layout: Option<String>,
 }
 
@@ -237,6 +242,8 @@ impl Screen {
             full: false,
             caps: false,
             unlocking: false,
+            battery: None,
+            track: None,
             layout: None,
         })
     }
@@ -385,6 +392,28 @@ impl Screen {
         rows
     }
 
+    fn below(&self) -> Vec<Row> {
+        let mut rows: Vec<Row> = Vec::new();
+        if let Some(track) = &self.track {
+            rows.push(Row {
+                face: Face::Body,
+                size: BODY,
+                text: track.clone(),
+                colour: self.colours.muted,
+            });
+        }
+        if let Some(battery) = &self.battery {
+            rows.push(Row {
+                face: Face::Display,
+                size: LABEL,
+                text: battery.clone(),
+                colour: self.colours.muted,
+            });
+        }
+        rows.retain(|row| !row.text.is_empty());
+        rows
+    }
+
     fn inverted(
         &self,
         canvas: &mut Canvas<'_>,
@@ -513,6 +542,21 @@ impl Screen {
         }
         y += GAP;
         self.labels(canvas, y);
+        let below = self.below();
+        let mut bottom = canvas.height() - MARGIN;
+        for row in below.iter().rev() {
+            let (width, height) = canvas.measure(row.face, row.size, &row.text);
+            bottom -= height;
+            canvas.text(
+                row.face,
+                row.size,
+                (canvas.width() - width) / 2,
+                bottom,
+                &row.text,
+                row.colour,
+            );
+            bottom -= GAP / 2;
+        }
     }
 }
 
@@ -530,6 +574,12 @@ impl Program for Screen {
         if !listen(answer, sender.clone()) {
             log::error("the lock can't hear its PAM child, so it quits with the session locked");
             return Act::QUIT;
+        }
+        if self.settings.battery {
+            feeds::battery(sender.clone());
+        }
+        if self.settings.track {
+            feeds::track(sender.clone());
         }
         if self.settings.layout {
             feeds::layout(sender);
@@ -566,6 +616,8 @@ impl Program for Screen {
                 log::error("the PAM child ended, so the lock quits with the session locked");
                 return Act::QUIT;
             }
+            Message::Battery(line) => self.battery = line,
+            Message::Track(line) => self.track = line,
             Message::Layout(line) => self.layout = line,
         }
         Act::REDRAW

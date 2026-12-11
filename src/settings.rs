@@ -18,6 +18,8 @@ pub struct Settings {
     pub message: String,
     pub layout: bool,
     pub caps_lock: bool,
+    pub battery: bool,
+    pub track: bool,
 }
 
 impl Settings {
@@ -35,6 +37,8 @@ impl Settings {
             message: text::line(conf.text("message").unwrap_or_default(), MESSAGE),
             layout: conf.yes("layout").unwrap_or(true),
             caps_lock: conf.yes("caps_lock").unwrap_or(true),
+            battery: conf.yes("battery").unwrap_or(true),
+            track: conf.yes("track").unwrap_or(true),
         }
     }
 }
