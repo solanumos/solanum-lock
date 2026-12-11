@@ -34,6 +34,7 @@ const MARGIN: i32 = 44;
 const FIELD: i32 = 352;
 const DOT: i32 = 8;
 const NAME: usize = 60;
+const SMALLEST: f64 = 0.5;
 
 pub struct Wiring {
     pub request: File,
@@ -206,10 +207,42 @@ struct Row {
     colour: Colour,
 }
 
+#[derive(Clone, Copy)]
+struct Sizes {
+    large: u32,
+    small: u32,
+    heading: u32,
+    label: u32,
+    body: u32,
+    gap: i32,
+    margin: i32,
+    field: i32,
+    dot: i32,
+}
+
+impl Sizes {
+    fn at(fit: f64) -> Sizes {
+        let size = |base: u32| ((f64::from(base) * fit).round() as u32).max(1);
+        let length = |base: i32| ((f64::from(base) * fit).round() as i32).max(1);
+        Sizes {
+            large: size(LARGE),
+            small: size(SMALL),
+            heading: size(HEADING),
+            label: size(LABEL),
+            body: size(BODY),
+            gap: length(GAP),
+            margin: length(MARGIN),
+            field: length(FIELD),
+            dot: length(DOT),
+        }
+    }
+}
+
 pub struct Screen {
     shared: Arc<Shared>,
     settings: Settings,
     colours: Colours,
+    sizes: Sizes,
     secret: Secret,
     request: File,
     answer: Option<File>,
@@ -249,6 +282,7 @@ impl Screen {
                 fg: theme.colour("fg"),
                 muted: theme.colour("fg-2"),
             },
+            sizes: Sizes::at(1.0),
             secret: Secret::new()?,
             request,
             answer: Some(answer),
@@ -401,10 +435,11 @@ impl Screen {
     }
 
     fn rows(&self) -> Vec<Row> {
+        let sizes = self.sizes;
         let mut rows = Vec::new();
         let size = match self.settings.clock {
-            Clock::Large => Some(LARGE),
-            Clock::Small => Some(SMALL),
+            Clock::Large => Some(sizes.large),
+            Clock::Small => Some(sizes.small),
             Clock::Hidden => None,
         };
         if let Some(size) = size {
@@ -418,7 +453,7 @@ impl Screen {
         if self.settings.date {
             rows.push(Row {
                 face: Face::Display,
-                size: HEADING,
+                size: sizes.heading,
                 text: self.time.date.clone(),
                 colour: self.colours.fg,
             });
@@ -426,7 +461,7 @@ impl Screen {
         if self.settings.name && !self.name.is_empty() {
             rows.push(Row {
                 face: Face::Display,
-                size: HEADING,
+                size: sizes.heading,
                 text: self.name.clone(),
                 colour: self.colours.fg,
             });
@@ -434,7 +469,7 @@ impl Screen {
         if !self.settings.message.is_empty() {
             rows.push(Row {
                 face: Face::Body,
-                size: BODY,
+                size: sizes.body,
                 text: self.settings.message.clone(),
                 colour: self.colours.muted,
             });
@@ -444,12 +479,13 @@ impl Screen {
     }
 
     fn below(&self) -> Vec<Row> {
+        let sizes = self.sizes;
         let mut rows: Vec<Row> = self
             .notes
             .iter()
             .map(|note| Row {
                 face: Face::Body,
-                size: BODY,
+                size: sizes.body,
                 text: note.clone(),
                 colour: self.colours.muted,
             })
@@ -457,7 +493,7 @@ impl Screen {
         if let Some(track) = &self.track {
             rows.push(Row {
                 face: Face::Body,
-                size: BODY,
+                size: sizes.body,
                 text: track.clone(),
                 colour: self.colours.muted,
             });
@@ -465,13 +501,59 @@ impl Screen {
         if let Some(battery) = &self.battery {
             rows.push(Row {
                 face: Face::Display,
-                size: LABEL,
+                size: sizes.label,
                 text: battery.clone(),
                 colour: self.colours.muted,
             });
         }
         rows.retain(|row| !row.text.is_empty());
         rows
+    }
+
+    fn top(&self, canvas: &Canvas<'_>) -> i32 {
+        let sizes = self.sizes;
+        if self.powers.is_empty() {
+            return sizes.margin / 2;
+        }
+        let (_, height) = canvas.measure(Face::Display, sizes.label, "M");
+        sizes.margin / 2 + height + 3 * sizes.gap
+    }
+
+    fn block(&self, canvas: &Canvas<'_>) -> i32 {
+        let sizes = self.sizes;
+        let rows: i32 = self
+            .rows()
+            .iter()
+            .map(|row| canvas.measure(row.face, row.size, &row.text).1 + sizes.gap)
+            .sum();
+        let (_, line) = canvas.measure(Face::Display, sizes.heading, "M");
+        let (_, small) = canvas.measure(Face::Body, sizes.body, "M");
+        let (_, tiny) = canvas.measure(Face::Display, sizes.label, "M");
+        rows + line + small + tiny + 6 * sizes.gap
+    }
+
+    fn bottom(&self, canvas: &Canvas<'_>) -> i32 {
+        let sizes = self.sizes;
+        let rows: i32 = self
+            .below()
+            .iter()
+            .map(|row| canvas.measure(row.face, row.size, &row.text).1 + sizes.gap / 2)
+            .sum();
+        rows + sizes.margin
+    }
+
+    fn fit(&mut self, canvas: &Canvas<'_>) {
+        let room = canvas.height();
+        let mut fit = 1.0;
+        self.sizes = Sizes::at(fit);
+        for _ in 0..8 {
+            let needed = self.top(canvas) + self.block(canvas) + self.bottom(canvas);
+            if needed <= room || fit <= SMALLEST {
+                return;
+            }
+            fit = (fit * f64::from(room) / f64::from(needed) * 0.97).max(SMALLEST);
+            self.sizes = Sizes::at(fit);
+        }
     }
 
     fn inverted(
@@ -483,11 +565,12 @@ impl Screen {
         y: i32,
         text: &str,
     ) -> Rect {
+        let gap = self.sizes.gap;
         let (width, height) = canvas.measure(face, size, text);
         let area = Rect {
-            x: x - GAP / 2,
+            x: x - gap / 2,
             y,
-            width: width + GAP,
+            width: width + gap,
             height,
         };
         canvas.rect(area, self.colours.fg);
@@ -496,27 +579,29 @@ impl Screen {
     }
 
     fn field(&self, canvas: &mut Canvas<'_>, top: i32) -> i32 {
-        let (_, line) = canvas.measure(Face::Display, HEADING, "M");
-        let height = line + 2 * GAP;
+        let sizes = self.sizes;
+        let (_, line) = canvas.measure(Face::Display, sizes.heading, "M");
+        let height = line + 2 * sizes.gap;
+        let width = sizes.field.min(canvas.width() - 2 * sizes.gap);
         let area = Rect {
-            x: (canvas.width() - FIELD) / 2,
+            x: (canvas.width() - width) / 2,
             y: top,
-            width: FIELD,
+            width,
             height,
         };
         canvas.frame(area, 2, self.colours.fg);
-        let room = usize::try_from((FIELD - 2 * GAP) / (2 * DOT)).unwrap_or(0);
+        let room = usize::try_from((width - 2 * sizes.gap) / (2 * sizes.dot)).unwrap_or(0);
         let shown = self.secret.chars().min(room);
-        let start = area.x + GAP;
-        let middle = top + (height - DOT) / 2;
+        let start = area.x + sizes.gap;
+        let middle = top + (height - sizes.dot) / 2;
         for index in 0..shown {
-            let x = start + 2 * DOT * i32::try_from(index).unwrap_or(0);
+            let x = start + 2 * sizes.dot * i32::try_from(index).unwrap_or(0);
             canvas.rect(
                 Rect {
                     x,
                     y: middle,
-                    width: DOT,
-                    height: DOT,
+                    width: sizes.dot,
+                    height: sizes.dot,
                 },
                 self.colours.fg,
             );
@@ -525,6 +610,7 @@ impl Screen {
     }
 
     fn labels(&self, canvas: &mut Canvas<'_>, top: i32) -> i32 {
+        let sizes = self.sizes;
         let mut parts: Vec<(String, bool)> = Vec::new();
         if self.settings.layout {
             if let Some(layout) = &self.layout {
@@ -537,35 +623,44 @@ impl Screen {
         if parts.is_empty() {
             return 0;
         }
-        let sizes: Vec<(i32, i32)> = parts
+        let measured: Vec<(i32, i32)> = parts
             .iter()
-            .map(|(text, _)| canvas.measure(Face::Display, LABEL, text))
+            .map(|(text, _)| canvas.measure(Face::Display, sizes.label, text))
             .collect();
-        let width: i32 = sizes.iter().map(|(width, _)| width + 2 * GAP).sum::<i32>() - 2 * GAP;
-        let height = sizes.iter().map(|(_, height)| *height).max().unwrap_or(0);
+        let width: i32 = measured
+            .iter()
+            .map(|(width, _)| width + 2 * sizes.gap)
+            .sum::<i32>()
+            - 2 * sizes.gap;
+        let height = measured
+            .iter()
+            .map(|(_, height)| *height)
+            .max()
+            .unwrap_or(0);
         let mut x = (canvas.width() - width) / 2;
-        for ((text, inverted), (width, _)) in parts.iter().zip(sizes) {
+        for ((text, inverted), (width, _)) in parts.iter().zip(measured) {
             if *inverted {
-                self.inverted(canvas, Face::Display, LABEL, x, top, text);
+                self.inverted(canvas, Face::Display, sizes.label, x, top, text);
             } else {
-                canvas.text(Face::Display, LABEL, x, top, text, self.colours.muted);
+                canvas.text(Face::Display, sizes.label, x, top, text, self.colours.muted);
             }
-            x += width + 2 * GAP;
+            x += width + 2 * sizes.gap;
         }
         height
     }
 
     fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
+        let sizes = self.sizes;
         let mut found = Vec::new();
-        let mut right = canvas.width() - MARGIN / 2;
+        let mut right = canvas.width() - sizes.margin / 2;
         for power in self.powers.iter().rev() {
             let text = label(*power);
-            let (width, height) = canvas.measure(Face::Display, LABEL, &text);
+            let (width, height) = canvas.measure(Face::Display, sizes.label, &text);
             let area = Rect {
-                x: right - width - 2 * GAP,
-                y: MARGIN / 2,
-                width: width + 2 * GAP,
-                height: height + 2 * GAP,
+                x: right - width - 2 * sizes.gap,
+                y: sizes.margin / 2,
+                width: width + 2 * sizes.gap,
+                height: height + 2 * sizes.gap,
             };
             let pressed = self
                 .pressed
@@ -578,34 +673,30 @@ impl Screen {
             };
             canvas.rect(area, fill);
             canvas.frame(area, 2, self.colours.fg);
-            canvas.text(Face::Display, LABEL, area.x + GAP, area.y + GAP, &text, ink);
+            canvas.text(
+                Face::Display,
+                sizes.label,
+                area.x + sizes.gap,
+                area.y + sizes.gap,
+                &text,
+                ink,
+            );
             found.push((area, *power));
-            right = area.x - GAP;
+            right = area.x - sizes.gap;
         }
         self.buttons.insert(place.clone(), found);
     }
 
     fn paint(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         canvas.fill(self.colours.bg);
-        let rows = self.rows();
-        let sizes: Vec<(i32, i32)> = rows
-            .iter()
-            .map(|row| canvas.measure(row.face, row.size, &row.text))
-            .collect();
-        let status = self.status();
-        let (_, line) = canvas.measure(Face::Display, HEADING, "M");
-        let (_, small) = canvas.measure(Face::Body, BODY, "M");
-        let (_, tiny) = canvas.measure(Face::Display, LABEL, "M");
-        let total = sizes.iter().map(|(_, height)| height + GAP).sum::<i32>()
-            + 2 * GAP
-            + line
-            + 2 * GAP
-            + GAP
-            + small
-            + GAP
-            + tiny;
-        let mut y = ((canvas.height() - total) / 2).max(GAP);
-        for (row, (width, height)) in rows.iter().zip(&sizes) {
+        self.fit(canvas);
+        let sizes = self.sizes;
+        let block = self.block(canvas);
+        let mut y = ((canvas.height() - block) / 2)
+            .min(canvas.height() - self.bottom(canvas) - block)
+            .max(self.top(canvas));
+        for row in self.rows() {
+            let (width, height) = canvas.measure(row.face, row.size, &row.text);
             canvas.text(
                 row.face,
                 row.size,
@@ -614,27 +705,26 @@ impl Screen {
                 &row.text,
                 row.colour,
             );
-            y += height + GAP;
+            y += height + sizes.gap;
         }
-        y += 2 * GAP;
-        y += self.field(canvas, y) + GAP;
-        if let Some((said, inverted)) = status {
-            let (width, height) = canvas.measure(Face::Body, BODY, &said);
+        y += 2 * sizes.gap;
+        y += self.field(canvas, y) + sizes.gap;
+        if let Some((said, inverted)) = self.status() {
+            let (width, height) = canvas.measure(Face::Body, sizes.body, &said);
             let x = (canvas.width() - width) / 2;
             if inverted {
-                self.inverted(canvas, Face::Body, BODY, x, y, &said);
+                self.inverted(canvas, Face::Body, sizes.body, x, y, &said);
             } else {
-                canvas.text(Face::Body, BODY, x, y, &said, self.colours.muted);
+                canvas.text(Face::Body, sizes.body, x, y, &said, self.colours.muted);
             }
             y += height;
         } else {
-            y += small;
+            y += canvas.measure(Face::Body, sizes.body, "M").1;
         }
-        y += GAP;
+        y += sizes.gap;
         self.labels(canvas, y);
-        let below = self.below();
-        let mut bottom = canvas.height() - MARGIN;
-        for row in below.iter().rev() {
+        let mut bottom = canvas.height() - sizes.margin;
+        for row in self.below().iter().rev() {
             let (width, height) = canvas.measure(row.face, row.size, &row.text);
             bottom -= height;
             canvas.text(
@@ -645,7 +735,7 @@ impl Screen {
                 &row.text,
                 row.colour,
             );
-            bottom -= GAP / 2;
+            bottom -= sizes.gap / 2;
         }
         self.power_buttons(place, canvas);
     }
