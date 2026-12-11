@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int};
 use std::fs::File;
 use std::io::{self, Write};
@@ -6,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use solanum_common::bus::logind::Power;
 use solanum_common::pixels::{
     self, Act, Canvas, Face, Input, Key, Keysym, Place, Program, Rect, Sender,
 };
@@ -49,6 +51,7 @@ pub enum Message {
     Track(Option<String>),
     Notes(Vec<String>),
     Layout(Option<String>),
+    Powers(Vec<Power>),
 }
 
 struct Guard {
@@ -222,6 +225,17 @@ pub struct Screen {
     track: Option<String>,
     notes: Vec<String>,
     layout: Option<String>,
+    powers: Vec<Power>,
+    buttons: HashMap<Place, Vec<(Rect, Power)>>,
+    pressed: Option<(Place, Power)>,
+}
+
+fn label(power: Power) -> String {
+    match power {
+        Power::Suspend => words::t("SLEEP", &[]),
+        Power::Restart => words::t("RESTART", &[]),
+        _ => words::t("POWER OFF", &[]),
+    }
 }
 
 impl Screen {
@@ -250,6 +264,9 @@ impl Screen {
             track: None,
             notes: Vec::new(),
             layout: None,
+            powers: Vec::new(),
+            buttons: HashMap::new(),
+            pressed: None,
         })
     }
 
@@ -331,6 +348,35 @@ impl Screen {
         }
         if !self.secret.push(text) || self.secret.is_full() {
             self.full = true;
+        }
+        Act::REDRAW
+    }
+
+    fn button(&self, place: &Place, x: f64, y: f64) -> Option<Power> {
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        self.buttons
+            .get(place)?
+            .iter()
+            .find(|(area, _)| area.contains(x, y))
+            .map(|(_, power)| *power)
+    }
+
+    fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
+        self.pressed = self.button(place, x, y).map(|power| (place.clone(), power));
+        if self.pressed.is_some() {
+            Act::REDRAW
+        } else {
+            Act::NONE
+        }
+    }
+
+    fn release(&mut self, place: &Place, x: f64, y: f64) -> Act {
+        let Some((at, power)) = self.pressed.take() else {
+            return Act::NONE;
+        };
+        if at == *place && self.button(place, x, y) == Some(power) {
+            log::info(format_args!("asking logind to {power:?}"));
+            feeds::power(power);
         }
         Act::REDRAW
     }
@@ -509,7 +555,37 @@ impl Screen {
         height
     }
 
-    fn paint(&self, canvas: &mut Canvas<'_>) {
+    fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
+        let mut found = Vec::new();
+        let mut right = canvas.width() - MARGIN / 2;
+        for power in self.powers.iter().rev() {
+            let text = label(*power);
+            let (width, height) = canvas.measure(Face::Display, LABEL, &text);
+            let area = Rect {
+                x: right - width - 2 * GAP,
+                y: MARGIN / 2,
+                width: width + 2 * GAP,
+                height: height + 2 * GAP,
+            };
+            let pressed = self
+                .pressed
+                .as_ref()
+                .is_some_and(|(at, held)| at == place && held == power);
+            let (fill, ink) = if pressed {
+                (self.colours.fg, self.colours.bg)
+            } else {
+                (self.colours.bg, self.colours.fg)
+            };
+            canvas.rect(area, fill);
+            canvas.frame(area, 2, self.colours.fg);
+            canvas.text(Face::Display, LABEL, area.x + GAP, area.y + GAP, &text, ink);
+            found.push((area, *power));
+            right = area.x - GAP;
+        }
+        self.buttons.insert(place.clone(), found);
+    }
+
+    fn paint(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         canvas.fill(self.colours.bg);
         let rows = self.rows();
         let sizes: Vec<(i32, i32)> = rows
@@ -571,14 +647,15 @@ impl Screen {
             );
             bottom -= GAP / 2;
         }
+        self.power_buttons(place, canvas);
     }
 }
 
 impl Program for Screen {
     type Message = Message;
 
-    fn draw(&mut self, _place: &Place, canvas: &mut Canvas<'_>) {
-        self.paint(canvas);
+    fn draw(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
+        self.paint(place, canvas);
     }
 
     fn start(&mut self, sender: Sender<Message>) -> Act {
@@ -599,7 +676,10 @@ impl Program for Screen {
             feeds::notes(sender.clone(), self.settings.notes, self.started);
         }
         if self.settings.layout {
-            feeds::layout(sender);
+            feeds::layout(sender.clone());
+        }
+        if self.settings.power {
+            feeds::powers(sender);
         }
         Act::NONE.after(self.time.wait)
     }
@@ -612,6 +692,9 @@ impl Program for Screen {
                 self.caps = held.caps_lock;
                 if changed { Act::REDRAW } else { Act::NONE }
             }
+            Input::Press { place, x, y, .. } => self.press(place, *x, *y),
+            Input::Release { place, x, y, .. } => self.release(place, *x, *y),
+            Input::Leave { .. } if self.pressed.take().is_some() => Act::REDRAW,
             _ => Act::NONE,
         }
     }
@@ -637,6 +720,7 @@ impl Program for Screen {
             Message::Track(line) => self.track = line,
             Message::Notes(lines) => self.notes = lines,
             Message::Layout(line) => self.layout = line,
+            Message::Powers(found) => self.powers = found,
         }
         Act::REDRAW
     }

@@ -2,9 +2,10 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use solanum_common::bus::dunst::{Dunst, Note};
+use solanum_common::bus::logind::{Logind, Power};
 use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
-use solanum_common::bus::{Bus, Props, Watch};
+use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
 use solanum_common::sway::{EventType, Sway};
 use solanum_common::{log, words};
@@ -17,6 +18,7 @@ const AGAIN: Duration = Duration::from_secs(60);
 const LINE: usize = 60;
 const SHOWN: usize = 3;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
+const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const DUNST: &str = "org.dunstproject.cmd0";
@@ -229,6 +231,29 @@ pub fn layout(sender: Sender<Message>) {
                 Some(events) if events.recv().is_ok() => {}
                 _ => return,
             }
+        }
+    });
+}
+
+pub fn powers(sender: Sender<Message>) {
+    spawn("power", move || {
+        let Ok(bus) = Bus::system() else {
+            return;
+        };
+        let logind = Logind::new(&bus);
+        let found = POWERS
+            .into_iter()
+            .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
+            .collect();
+        sender.send(Message::Powers(found));
+    });
+}
+
+pub fn power(power: Power) {
+    spawn("power", move || {
+        let done = Bus::system().and_then(|bus| Logind::new(&bus).power(power));
+        if let Err(error) = done {
+            log::warn(format_args!("logind didn't {power:?}: {error}"));
         }
     });
 }

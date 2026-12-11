@@ -28,6 +28,7 @@ pub struct Settings {
     pub battery: bool,
     pub track: bool,
     pub notes: Notes,
+    pub power: bool,
 }
 
 impl Settings {
@@ -53,6 +54,7 @@ impl Settings {
             battery: conf.yes("battery").unwrap_or(true),
             track: conf.yes("track").unwrap_or(true),
             notes,
+            power: conf.yes("power").unwrap_or(true),
         }
     }
 }
