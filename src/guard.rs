@@ -1,18 +1,28 @@
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use solanum_common::{config, log};
 
-use crate::pipe;
+use crate::pipe::{self, Forked};
 use crate::state::{self, State};
+use crate::{pam, screen};
 
+pub const WORD: &CStr = c"guard";
+pub const STATE: &CStr = c"state";
+pub const READY: &CStr = c"ready";
+pub const STATUS_FD: libc::c_int = 3;
+pub const STATE_FD: libc::c_int = 4;
+pub const READY_FD: libc::c_int = 5;
 const TRIES: u32 = 3;
+const PATIENCE: Duration = Duration::from_secs(5);
 const SIGNALS: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGQUIT];
 
 enum Run {
@@ -21,10 +31,30 @@ enum Run {
     Failed(io::Error),
 }
 
+pub fn is(word: &OsStr, wanted: &CStr) -> bool {
+    word.as_bytes() == wanted.to_bytes()
+}
+
 fn ignore() {
     for signal in SIGNALS {
         unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
+}
+
+fn stop(pid: libc::pid_t) {
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    pipe::reap(pid);
+}
+
+fn finish(pid: libc::pid_t) {
+    let since = Instant::now();
+    while since.elapsed() < PATIENCE {
+        if unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } != 0 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    stop(pid);
 }
 
 pub fn start(state: Option<State>, ready: File) -> ! {
@@ -32,8 +62,119 @@ pub fn start(state: Option<State>, ready: File) -> ! {
     if let Ok(null) = pipe::null() {
         let _ = pipe::onto(&null, 0);
     }
+    std::process::exit(guard(state, ready))
+}
+
+fn guard(state: Option<State>, ready: File) -> i32 {
+    let me = unsafe { libc::getpid() };
+    let wired = pipe::pipe().and_then(|request| Ok((request, pipe::pipe()?)));
+    let ((request_read, request_write), (answer_read, answer_write)) = match wired {
+        Ok(ends) => ends,
+        Err(error) => {
+            log::error(format_args!("the lock can't start: {error}"));
+            return fallback(state.as_ref(), Some(ready));
+        }
+    };
+    let pam = match pipe::fork() {
+        Ok(Forked::Child) => pam::run(request_read, answer_write),
+        Ok(Forked::Parent(pid)) => pid,
+        Err(error) => {
+            log::error(format_args!("the lock can't start its PAM child: {error}"));
+            return fallback(state.as_ref(), Some(ready));
+        }
+    };
+    drop(request_read);
+    drop(answer_write);
+    let (status_read, status_write) = match pipe::pipe() {
+        Ok(ends) => ends,
+        Err(error) => {
+            stop(pam);
+            log::error(format_args!("the lock can't start: {error}"));
+            return fallback(state.as_ref(), Some(ready));
+        }
+    };
+    let lock = match pipe::fork() {
+        Ok(Forked::Child) => {
+            drop(status_read);
+            screen::run(screen::Wiring {
+                request: request_write,
+                answer: answer_read,
+                status: status_write,
+                ready,
+                state,
+                guard: me,
+            })
+        }
+        Ok(Forked::Parent(pid)) => pid,
+        Err(error) => {
+            stop(pam);
+            log::error(format_args!("the lock can't start its screen: {error}"));
+            return fallback(state.as_ref(), Some(ready));
+        }
+    };
+    drop(request_write);
+    drop(answer_read);
+    drop(status_write);
     ignore();
-    std::process::exit(fallback(state.as_ref(), Some(ready)))
+    watch(status_read, state, Some(ready), Some(pam), Some(lock))
+}
+
+fn adopt(fd: libc::c_int) -> Option<File> {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return None;
+    }
+    unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    Some(unsafe { File::from_raw_fd(fd) })
+}
+
+pub fn resume(words: &[OsString]) -> ExitCode {
+    let Some(status) = adopt(STATUS_FD) else {
+        log::error("solanum-lock guard runs only from the lock itself");
+        return ExitCode::FAILURE;
+    };
+    let has = |wanted: &CStr| words.iter().any(|word| is(word, wanted));
+    let state = if has(STATE) {
+        adopt(STATE_FD).map(State::from)
+    } else {
+        None
+    };
+    let ready = if has(READY) { adopt(READY_FD) } else { None };
+    ignore();
+    match watch(status, state, ready, None, None) {
+        0 => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
+
+fn watch(
+    mut status: File,
+    state: Option<State>,
+    ready: Option<File>,
+    pam: Option<libc::pid_t>,
+    lock: Option<libc::pid_t>,
+) -> i32 {
+    let mut unlocked = false;
+    while let Some(byte) = pipe::byte(&mut status) {
+        unlocked |= byte == b'u';
+    }
+    let ended = lock.and_then(pipe::reap).map(pipe::ending);
+    if unlocked {
+        if let Some(pam) = pam {
+            finish(pam);
+        }
+        return 0;
+    }
+    if let Some(pam) = pam {
+        stop(pam);
+    }
+    match ended {
+        Some(ended) => log::warn(format_args!(
+            "the lock ended with {ended} and the session locked; swaylock takes over"
+        )),
+        None => log::warn("the lock ended with the session locked; swaylock takes over"),
+    }
+    fallback(state.as_ref(), ready)
 }
 
 fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<File>) -> Run {

@@ -47,6 +47,10 @@ impl State {
         Ok(State { file })
     }
 
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+
     fn set(&self, kind: libc::c_int, byte: i64) -> io::Result<bool> {
         let mut wanted = region(kind, byte);
         if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_OFD_SETLK, &mut wanted) } == 0 {
@@ -63,11 +67,21 @@ impl State {
         self.set(libc::F_WRLCK, byte)
     }
 
+    pub fn free(&self, byte: i64) -> io::Result<()> {
+        self.set(libc::F_UNLCK, byte).map(|_| ())
+    }
+
     pub fn held(&self, byte: i64) -> io::Result<bool> {
         let mut asked = region(libc::F_WRLCK, byte);
         if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_OFD_GETLK, &mut asked) } != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(asked.l_type != libc::F_UNLCK as libc::c_short)
+    }
+}
+
+impl From<File> for State {
+    fn from(file: File) -> State {
+        State { file }
     }
 }

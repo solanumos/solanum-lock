@@ -74,7 +74,7 @@ pub fn run() -> ExitCode {
             drop(ready);
             guard::start(state, told)
         }
-        Ok(Forked::Parent) => {
+        Ok(Forked::Parent(_)) => {
             drop(told);
             match pipe::byte(&mut ready) {
                 Some(_) => ExitCode::SUCCESS,

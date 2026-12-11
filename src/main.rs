@@ -1,7 +1,13 @@
+mod clock;
 mod front;
 mod guard;
+mod pam;
 mod pipe;
+mod screen;
+mod secret;
 mod state;
+mod text;
+mod you;
 
 use std::process::ExitCode;
 
@@ -34,5 +40,12 @@ fn harden() {
 fn main() -> ExitCode {
     log::start("lock");
     harden();
+    let words: Vec<_> = std::env::args_os().skip(1).collect();
+    if words
+        .first()
+        .is_some_and(|word| guard::is(word, guard::WORD))
+    {
+        return guard::resume(&words[1..]);
+    }
     front::run()
 }

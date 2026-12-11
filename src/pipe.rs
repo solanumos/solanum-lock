@@ -5,7 +5,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 pub enum Forked {
     Child,
-    Parent,
+    Parent(libc::pid_t),
 }
 
 pub fn pipe() -> io::Result<(File, File)> {
@@ -20,7 +20,7 @@ pub fn fork() -> io::Result<Forked> {
     match unsafe { libc::fork() } {
         -1 => Err(io::Error::last_os_error()),
         0 => Ok(Forked::Child),
-        _ => Ok(Forked::Parent),
+        pid => Ok(Forked::Parent(pid)),
     }
 }
 
@@ -47,5 +47,47 @@ pub fn byte(from: &mut File) -> Option<u8> {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             _ => return None,
         }
+    }
+}
+
+pub fn close_from(first: libc::c_int) {
+    let Ok(start) = libc::c_uint::try_from(first) else {
+        return;
+    };
+    if unsafe { libc::close_range(start, libc::c_uint::MAX, 0) } == 0 {
+        return;
+    }
+    let mut most = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let top = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut most) } == 0 {
+        libc::c_int::try_from(most.rlim_cur.min(1 << 20)).unwrap_or(1 << 20)
+    } else {
+        1 << 20
+    };
+    for fd in first..top {
+        unsafe { libc::close(fd) };
+    }
+}
+
+pub fn reap(pid: libc::pid_t) -> Option<libc::c_int> {
+    let mut status = 0;
+    loop {
+        let done = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if done == pid {
+            return Some(status);
+        }
+        if done < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+pub fn ending(status: libc::c_int) -> String {
+    if libc::WIFSIGNALED(status) {
+        format!("signal {}", libc::WTERMSIG(status))
+    } else {
+        format!("status {}", libc::WEXITSTATUS(status))
     }
 }
