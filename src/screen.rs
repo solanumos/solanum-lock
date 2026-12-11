@@ -13,6 +13,7 @@ use solanum_common::theme::{Colour, Theme};
 use solanum_common::{log, words};
 
 use crate::clock::{self, Time};
+use crate::feeds;
 use crate::guard;
 use crate::pipe;
 use crate::secret::Secret;
@@ -24,6 +25,7 @@ use crate::you;
 const LARGE: u32 = 88;
 const SMALL: u32 = 44;
 const HEADING: u32 = 22;
+const LABEL: u32 = 11;
 const BODY: u32 = 16;
 const GAP: i32 = 11;
 const FIELD: i32 = 352;
@@ -42,6 +44,7 @@ pub struct Wiring {
 pub enum Message {
     Answer(bool),
     Gone,
+    Layout(Option<String>),
 }
 
 struct Guard {
@@ -208,7 +211,9 @@ pub struct Screen {
     pending: bool,
     wrong: bool,
     full: bool,
+    caps: bool,
     unlocking: bool,
+    layout: Option<String>,
 }
 
 impl Screen {
@@ -230,7 +235,9 @@ impl Screen {
             pending: false,
             wrong: false,
             full: false,
+            caps: false,
             unlocking: false,
+            layout: None,
         })
     }
 
@@ -277,6 +284,7 @@ impl Screen {
     }
 
     fn key(&mut self, key: &Key) -> Act {
+        self.caps = key.modifiers.caps_lock;
         let sym = key.sym;
         if sym == Keysym::Return || sym == Keysym::KP_Enter || sym == Keysym::ISO_Enter {
             return self.submit();
@@ -427,6 +435,37 @@ impl Screen {
         height
     }
 
+    fn labels(&self, canvas: &mut Canvas<'_>, top: i32) -> i32 {
+        let mut parts: Vec<(String, bool)> = Vec::new();
+        if self.settings.layout {
+            if let Some(layout) = &self.layout {
+                parts.push((layout.to_uppercase(), false));
+            }
+        }
+        if self.settings.caps_lock && self.caps {
+            parts.push((words::t("CAPS LOCK", &[]), true));
+        }
+        if parts.is_empty() {
+            return 0;
+        }
+        let sizes: Vec<(i32, i32)> = parts
+            .iter()
+            .map(|(text, _)| canvas.measure(Face::Display, LABEL, text))
+            .collect();
+        let width: i32 = sizes.iter().map(|(width, _)| width + 2 * GAP).sum::<i32>() - 2 * GAP;
+        let height = sizes.iter().map(|(_, height)| *height).max().unwrap_or(0);
+        let mut x = (canvas.width() - width) / 2;
+        for ((text, inverted), (width, _)) in parts.iter().zip(sizes) {
+            if *inverted {
+                self.inverted(canvas, Face::Display, LABEL, x, top, text);
+            } else {
+                canvas.text(Face::Display, LABEL, x, top, text, self.colours.muted);
+            }
+            x += width + 2 * GAP;
+        }
+        height
+    }
+
     fn paint(&self, canvas: &mut Canvas<'_>) {
         canvas.fill(self.colours.bg);
         let rows = self.rows();
@@ -437,12 +476,15 @@ impl Screen {
         let status = self.status();
         let (_, line) = canvas.measure(Face::Display, HEADING, "M");
         let (_, small) = canvas.measure(Face::Body, BODY, "M");
+        let (_, tiny) = canvas.measure(Face::Display, LABEL, "M");
         let total = sizes.iter().map(|(_, height)| height + GAP).sum::<i32>()
             + 2 * GAP
             + line
             + 2 * GAP
             + GAP
-            + small;
+            + small
+            + GAP
+            + tiny;
         let mut y = ((canvas.height() - total) / 2).max(GAP);
         for (row, (width, height)) in rows.iter().zip(&sizes) {
             canvas.text(
@@ -458,14 +500,19 @@ impl Screen {
         y += 2 * GAP;
         y += self.field(canvas, y) + GAP;
         if let Some((said, inverted)) = status {
-            let (width, _) = canvas.measure(Face::Body, BODY, &said);
+            let (width, height) = canvas.measure(Face::Body, BODY, &said);
             let x = (canvas.width() - width) / 2;
             if inverted {
                 self.inverted(canvas, Face::Body, BODY, x, y, &said);
             } else {
                 canvas.text(Face::Body, BODY, x, y, &said, self.colours.muted);
             }
+            y += height;
+        } else {
+            y += small;
         }
+        y += GAP;
+        self.labels(canvas, y);
     }
 }
 
@@ -480,9 +527,12 @@ impl Program for Screen {
         let Some(answer) = self.answer.take() else {
             return Act::QUIT;
         };
-        if !listen(answer, sender) {
+        if !listen(answer, sender.clone()) {
             log::error("the lock can't hear its PAM child, so it quits with the session locked");
             return Act::QUIT;
+        }
+        if self.settings.layout {
+            feeds::layout(sender);
         }
         Act::NONE.after(self.time.wait)
     }
@@ -490,6 +540,11 @@ impl Program for Screen {
     fn input(&mut self, input: &Input) -> Act {
         match input {
             Input::Key(key) => self.key(key),
+            Input::Modifiers(held) => {
+                let changed = self.caps != held.caps_lock;
+                self.caps = held.caps_lock;
+                if changed { Act::REDRAW } else { Act::NONE }
+            }
             _ => Act::NONE,
         }
     }
@@ -505,13 +560,15 @@ impl Program for Screen {
 
     fn message(&mut self, message: Message) -> Act {
         match message {
-            Message::Answer(yes) => self.answered(yes),
-            Message::Gone if self.unlocking => Act::NONE,
+            Message::Answer(yes) => return self.answered(yes),
+            Message::Gone if self.unlocking => return Act::NONE,
             Message::Gone => {
                 log::error("the PAM child ended, so the lock quits with the session locked");
-                Act::QUIT
+                return Act::QUIT;
             }
+            Message::Layout(line) => self.layout = line,
         }
+        Act::REDRAW
     }
 
     fn locked(&mut self) -> Act {

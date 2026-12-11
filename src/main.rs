@@ -1,4 +1,5 @@
 mod clock;
+mod feeds;
 mod front;
 mod guard;
 mod pam;

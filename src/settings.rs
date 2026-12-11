@@ -16,6 +16,8 @@ pub struct Settings {
     pub date: bool,
     pub name: bool,
     pub message: String,
+    pub layout: bool,
+    pub caps_lock: bool,
 }
 
 impl Settings {
@@ -31,6 +33,8 @@ impl Settings {
             date: conf.yes("date").unwrap_or(true),
             name: conf.yes("name").unwrap_or(true),
             message: text::line(conf.text("message").unwrap_or_default(), MESSAGE),
+            layout: conf.yes("layout").unwrap_or(true),
+            caps_lock: conf.yes("caps_lock").unwrap_or(true),
         }
     }
 }
