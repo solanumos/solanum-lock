@@ -1,3 +1,5 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -7,7 +9,7 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
-use solanum_common::sway::{EventType, Sway};
+use solanum_common::sway::{EventType, ipc};
 use solanum_common::{log, words};
 
 use crate::screen::Message;
@@ -15,6 +17,7 @@ use crate::settings::Notes;
 use crate::text;
 
 const AGAIN: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(5);
 const LINE: usize = 60;
 const SHOWN: usize = 3;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
@@ -208,31 +211,46 @@ pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
 
 pub fn layout(sender: Sender<Message>) {
     spawn("layout", move || {
-        let Ok(mut sway) = Sway::connect() else {
+        let Ok(mut events) =
+            ipc::Connection::new().and_then(|sway| sway.subscribe([EventType::Input]))
+        else {
             return;
         };
-        let events = sway.events(&[EventType::Input]).ok();
         loop {
-            let name = sway.inputs().ok().and_then(|inputs| {
-                inputs
-                    .into_iter()
-                    .filter(|input| input.input_type == "keyboard")
-                    .find_map(|input| {
-                        input
-                            .xkb_active_layout_name
-                            .map(|name| text::line(&name, LINE))
-                            .filter(|name| !name.is_empty())
-                    })
-            });
-            if !sender.send(Message::Layout(name)) {
+            if !sender.send(Message::Layout(keyboard())) {
                 return;
             }
-            match &events {
-                Some(events) if events.recv().is_ok() => {}
+            match events.next() {
+                Some(Ok(_) | Err(ipc::Error::SerdeJson(_))) => {}
                 _ => return,
             }
         }
     });
+}
+
+fn keyboard() -> Option<String> {
+    let mut sway = UnixStream::from(ipc::Connection::new().ok()?);
+    sway.set_read_timeout(Some(PATIENCE)).ok()?;
+    sway.set_write_timeout(Some(PATIENCE)).ok()?;
+    sway.write_all(&ipc::CommandType::GetInputs.encode()).ok()?;
+    let mut head = [0; 14];
+    sway.read_exact(&mut head).ok()?;
+    let (magic, rest) = head.split_first_chunk::<6>()?;
+    if *magic != ipc::MAGIC {
+        return None;
+    }
+    let size = u32::from_ne_bytes(*rest.first_chunk::<4>()?);
+    let inputs: Vec<serde_json::Value> =
+        serde_json::from_reader(sway.take(u64::from(size))).ok()?;
+    inputs
+        .iter()
+        .filter(|input| input["type"] == "keyboard")
+        .find_map(|input| {
+            input["xkb_active_layout_name"]
+                .as_str()
+                .map(|name| text::line(name, LINE))
+                .filter(|name| !name.is_empty())
+        })
 }
 
 pub fn powers(sender: Sender<Message>) {
