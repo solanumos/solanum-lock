@@ -15,6 +15,7 @@ use crate::pipe::{self, Forked};
 use crate::state::{self, State};
 use crate::{pam, screen};
 
+pub const NAME: &CStr = c"solanum-lock";
 pub const WORD: &CStr = c"guard";
 pub const STATE: &CStr = c"state";
 pub const READY: &CStr = c"ready";
@@ -129,6 +130,7 @@ fn adopt(fd: libc::c_int) -> Option<File> {
 }
 
 pub fn resume(words: &[OsString]) -> ExitCode {
+    unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr()) };
     let Some(status) = adopt(STATUS_FD) else {
         log::error("solanum-lock guard runs only from the lock itself");
         return ExitCode::FAILURE;

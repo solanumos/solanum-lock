@@ -139,7 +139,7 @@ fn spawn_guard(shared: &Shared, kept: &mut Guard) -> io::Result<libc::pid_t> {
         .as_ref()
         .map_or(-1, |state| state.file().as_raw_fd());
     let told = ready.as_ref().map_or(-1, AsRawFd::as_raw_fd);
-    let mut words: Vec<&CStr> = vec![c"solanum-lock", guard::WORD];
+    let mut words: Vec<&CStr> = vec![guard::NAME, guard::WORD];
     if state >= 0 {
         words.push(guard::STATE);
     }
