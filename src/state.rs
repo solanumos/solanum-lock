@@ -11,6 +11,7 @@ use solanum_common::paths;
 
 pub const RUNNING: i64 = 0;
 pub const LOCKED: i64 = 1;
+pub const PICKERS: i64 = 2;
 
 pub struct State {
     file: File,
@@ -105,6 +106,10 @@ impl State {
 
     pub fn take(&self, byte: i64) -> io::Result<bool> {
         self.set(libc::F_WRLCK, byte)
+    }
+
+    pub fn share(&self, byte: i64) -> io::Result<bool> {
+        self.set(libc::F_RDLCK, byte)
     }
 
     pub fn free(&self, byte: i64) -> io::Result<()> {

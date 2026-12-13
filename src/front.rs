@@ -1,7 +1,7 @@
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use solanum_common::{config, log};
 
@@ -10,6 +10,7 @@ use crate::pipe::{self, Forked};
 use crate::state::{self, State};
 
 const PAUSE: Duration = Duration::from_millis(50);
+const PICKERS: Duration = Duration::from_secs(1);
 
 enum Turn {
     First,
@@ -32,6 +33,27 @@ fn turn(state: &State) -> Turn {
             return Turn::Locked;
         }
         thread::sleep(PAUSE);
+    }
+}
+
+fn close_pickers(state: &State) {
+    let since = Instant::now();
+    loop {
+        match state.take(state::PICKERS) {
+            Ok(true) => {
+                let _ = state.free(state::PICKERS);
+                return;
+            }
+            Ok(false) if since.elapsed() < PICKERS => thread::sleep(PAUSE / 5),
+            Ok(false) => {
+                log::warn("a picker is still open, so the lock goes ahead without it closing");
+                return;
+            }
+            Err(error) => {
+                log::warn(format_args!("the lock's state file: {error}"));
+                return;
+            }
+        }
     }
 }
 
@@ -63,6 +85,7 @@ pub fn run() -> ExitCode {
         if let Turn::Locked = turn(state) {
             return ExitCode::SUCCESS;
         }
+        close_pickers(state);
     }
     let (mut ready, told) = match pipe::pipe() {
         Ok(ends) => ends,
