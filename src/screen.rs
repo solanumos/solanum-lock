@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int};
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -17,6 +17,7 @@ use solanum_common::{log, words};
 use crate::clock::{self, Time};
 use crate::feeds;
 use crate::guard;
+use crate::pam;
 use crate::pipe;
 use crate::secret::Secret;
 use crate::settings::{Clock, Notes, Settings};
@@ -34,6 +35,7 @@ const MARGIN: i32 = 44;
 const FIELD: i32 = 352;
 const DOT: i32 = 8;
 const NAME: usize = 60;
+const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
 
 pub struct Wiring {
@@ -47,6 +49,7 @@ pub struct Wiring {
 
 pub enum Message {
     Answer(bool),
+    Told(String),
     Gone,
     Battery(Option<String>),
     Track(Option<String>),
@@ -194,10 +197,25 @@ fn keep(first: libc::pid_t, shared: Arc<Shared>) {
     }
 }
 
+fn told(answer: &mut File) -> Option<String> {
+    let length = pipe::byte(answer)?;
+    let mut bytes = vec![0; usize::from(length)];
+    answer.read_exact(&mut bytes).ok()?;
+    Some(text::line(&String::from_utf8_lossy(&bytes), LINE))
+}
+
 fn listen(mut answer: File, sender: Sender<Message>) -> bool {
     let work = move || {
         while let Some(byte) = pipe::byte(&mut answer) {
-            if !sender.send(Message::Answer(byte == b'y')) {
+            let message = if byte == pam::TOLD {
+                match told(&mut answer) {
+                    Some(line) => Message::Told(line),
+                    None => break,
+                }
+            } else {
+                Message::Answer(byte == b'y')
+            };
+            if !sender.send(message) {
                 return;
             }
         }
@@ -267,6 +285,7 @@ pub struct Screen {
     pending: bool,
     wrong: bool,
     full: bool,
+    told: Vec<String>,
     caps: bool,
     unlocking: bool,
     battery: Option<String>,
@@ -307,6 +326,7 @@ impl Screen {
             pending: false,
             wrong: false,
             full: false,
+            told: Vec::new(),
             caps: false,
             unlocking: false,
             battery: None,
@@ -350,6 +370,7 @@ impl Screen {
         }
         self.secret.wipe();
         self.full = false;
+        self.told.clear();
         if let Err(error) = sent {
             log::error(format_args!(
                 "the PAM child can't be asked: {error}; the lock quits with the session locked"
@@ -544,7 +565,12 @@ impl Screen {
         let (_, line) = canvas.measure(Face::Display, sizes.heading, "M");
         let (_, small) = canvas.measure(Face::Body, sizes.body, "M");
         let (_, tiny) = canvas.measure(Face::Display, sizes.label, "M");
-        rows + line + small + tiny + 6 * sizes.gap
+        let told: i32 = self
+            .told
+            .iter()
+            .map(|told| canvas.measure(Face::Body, sizes.body, told).1)
+            .sum();
+        rows + line + small + told + tiny + 6 * sizes.gap
     }
 
     fn bottom(&self, canvas: &Canvas<'_>) -> i32 {
@@ -736,6 +762,12 @@ impl Screen {
         } else {
             y += canvas.measure(Face::Body, sizes.body, "M").1;
         }
+        for told in &self.told {
+            let (width, height) = canvas.measure(Face::Body, sizes.body, told);
+            let x = (canvas.width() - width) / 2;
+            canvas.text(Face::Body, sizes.body, x, y, told, self.colours.muted);
+            y += height;
+        }
         y += sizes.gap;
         self.labels(canvas, y);
         let mut bottom = canvas.height() - sizes.margin;
@@ -816,6 +848,12 @@ impl Program for Screen {
     fn message(&mut self, message: Message) -> Act {
         match message {
             Message::Answer(yes) => return self.answered(yes),
+            Message::Told(line) => {
+                if !self.pending || line.is_empty() || self.told.len() >= pam::MESSAGES {
+                    return Act::NONE;
+                }
+                self.told.push(line);
+            }
             Message::Gone if self.unlocking => return Act::NONE,
             Message::Gone => {
                 log::error("the PAM child ended, so the lock quits with the session locked");

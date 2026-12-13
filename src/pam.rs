@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -23,6 +23,9 @@ const REFRESH: c_int = 0x0010;
 const MOST: c_int = 32;
 const REQUEST_FD: c_int = 3;
 const ANSWER_FD: c_int = 4;
+const LONGEST: usize = 255;
+pub const TOLD: u8 = b'm';
+pub const MESSAGES: usize = 4;
 
 #[repr(C)]
 struct Message {
@@ -48,6 +51,12 @@ struct Conversation {
 #[repr(C)]
 struct Handle {
     _opaque: [u8; 0],
+}
+
+struct Talking {
+    secret: RefCell<Secret>,
+    answer: RefCell<File>,
+    told: Cell<usize>,
 }
 
 #[link(name = "pam")]
@@ -86,6 +95,22 @@ unsafe fn forget(replies: *mut Response, filled: usize) {
     unsafe { libc::free(replies.cast()) };
 }
 
+fn tell(talking: &Talking, text: &[u8]) {
+    let told = talking.told.get();
+    if told >= MESSAGES {
+        return;
+    }
+    talking.told.set(told + 1);
+    let text = &text[..text.len().min(LONGEST)];
+    let mut frame = Vec::with_capacity(text.len() + 2);
+    frame.push(TOLD);
+    frame.push(u8::try_from(text.len()).unwrap_or(u8::MAX));
+    frame.extend_from_slice(text);
+    if let Ok(mut answer) = talking.answer.try_borrow_mut() {
+        let _ = answer.write_all(&frame);
+    }
+}
+
 unsafe extern "C" fn talk(
     count: c_int,
     messages: *const *const Message,
@@ -95,8 +120,8 @@ unsafe extern "C" fn talk(
     if count <= 0 || count > MOST || messages.is_null() || responses.is_null() || data.is_null() {
         return CONVERSATION_ERROR;
     }
-    let secret = unsafe { &*data.cast::<RefCell<Secret>>() };
-    let Ok(secret) = secret.try_borrow() else {
+    let talking = unsafe { &*data.cast::<Talking>() };
+    let Ok(secret) = talking.secret.try_borrow() else {
         return CONVERSATION_ERROR;
     };
     let count = count as usize;
@@ -120,7 +145,12 @@ unsafe extern "C" fn talk(
                 }
                 unsafe { (*replies.add(index)).text = answer };
             }
-            ERROR | INFO => {}
+            ERROR | INFO => {
+                let text = unsafe { (*message).text };
+                if !text.is_null() {
+                    tell(talking, unsafe { CStr::from_ptr(text) }.to_bytes());
+                }
+            }
             _ => {
                 unsafe { forget(replies, index) };
                 return CONVERSATION_ERROR;
@@ -173,7 +203,7 @@ fn failed(why: impl std::fmt::Display) -> c_int {
 }
 
 fn serve(request: File, answer: File) -> c_int {
-    let (mut request, mut answer) = match apart(request, answer) {
+    let (mut request, answer) = match apart(request, answer) {
         Ok(ends) => ends,
         Err(error) => return failed(error),
     };
@@ -185,9 +215,14 @@ fn serve(request: File, answer: File) -> c_int {
         Ok(secret) => RefCell::new(secret),
         Err(error) => return failed(error),
     };
+    let talking = Talking {
+        secret,
+        answer: RefCell::new(answer),
+        told: Cell::new(0),
+    };
     let conversation = Conversation {
         talk: Some(talk),
-        data: (&raw const secret).cast_mut().cast(),
+        data: (&raw const talking).cast_mut().cast(),
     };
     let mut handle = ptr::null_mut();
     let mut status =
@@ -201,18 +236,24 @@ fn serve(request: File, answer: File) -> c_int {
             break;
         }
         let length = u32::from_le_bytes(header) as usize;
-        if secret.borrow_mut().read(&mut request, length).is_err() {
+        let read = talking.secret.borrow_mut().read(&mut request, length);
+        if read.is_err() {
             break;
         }
-        let plain = !secret.borrow().bytes().contains(&0);
+        let plain = !talking.secret.borrow().bytes().contains(&0);
+        talking.told.set(0);
         status = if plain {
             unsafe { pam_authenticate(handle, 0) }
         } else {
             CONVERSATION_ERROR
         };
-        secret.borrow_mut().wipe();
+        talking.secret.borrow_mut().wipe();
         let yes = status == SUCCESS;
-        if answer.write_all(if yes { b"y" } else { b"n" }).is_err() {
+        let answered = talking
+            .answer
+            .borrow_mut()
+            .write_all(if yes { b"y" } else { b"n" });
+        if answered.is_err() {
             break;
         }
         if yes {
@@ -223,7 +264,7 @@ fn serve(request: File, answer: File) -> c_int {
             return 0;
         }
     }
-    secret.borrow_mut().wipe();
+    talking.secret.borrow_mut().wipe();
     unsafe { pam_end(handle, status) };
     1
 }
