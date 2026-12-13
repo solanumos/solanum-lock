@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use solanum_common::bus::logind::Power;
 use solanum_common::pixels::{
@@ -163,9 +163,13 @@ fn spawn_guard(shared: &Shared, kept: &mut Guard) -> io::Result<libc::pid_t> {
 fn keep(first: libc::pid_t, shared: Arc<Shared>) {
     let mut guard = first;
     let mut ours = false;
+    let mut started = Instant::now();
     loop {
         if ours {
             pipe::reap(guard);
+            if let Some(rest) = Duration::from_secs(1).checked_sub(started.elapsed()) {
+                thread::sleep(rest);
+            }
         } else {
             parent_gone(guard);
         }
@@ -179,6 +183,7 @@ fn keep(first: libc::pid_t, shared: Arc<Shared>) {
                 log::warn("the lock's guard ended, so another takes its place");
                 guard = pid;
                 ours = true;
+                started = Instant::now();
             }
             Err(error) => {
                 drop(kept);
