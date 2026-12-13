@@ -71,9 +71,12 @@ fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn parent_gone(pid: libc::pid_t) {
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if let Ok(fd) = c_int::try_from(fd) {
+    loop {
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         if fd >= 0 {
+            let Ok(fd) = c_int::try_from(fd) else {
+                return;
+            };
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
             if unsafe { libc::getppid() } != pid {
                 return;
@@ -89,6 +92,11 @@ fn parent_gone(pid: libc::pid_t) {
                     return;
                 }
             }
+        }
+        match io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOSYS) => break,
+            Some(libc::ESRCH) => return,
+            _ => thread::sleep(Duration::from_secs(1)),
         }
     }
     while unsafe { libc::getppid() } == pid {
@@ -115,7 +123,9 @@ unsafe fn become_guard(wanted: [c_int; 3], argv: *const *const c_char) -> ! {
                 libc::_exit(1);
             }
         }
-        pipe::close_from(guard::READY_FD + 1);
+        if pipe::close_from(guard::READY_FD + 1).is_err() {
+            libc::_exit(1);
+        }
         libc::execv(c"/proc/self/exe".as_ptr(), argv);
         libc::_exit(127)
     }

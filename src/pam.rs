@@ -146,7 +146,7 @@ fn apart(request: File, answer: File) -> io::Result<(File, File)> {
         let answer = check(libc::fcntl(answer, libc::F_DUPFD_CLOEXEC, 10))?;
         check(libc::dup3(request, REQUEST_FD, libc::O_CLOEXEC))?;
         check(libc::dup3(answer, ANSWER_FD, libc::O_CLOEXEC))?;
-        pipe::close_from(ANSWER_FD + 1);
+        pipe::close_from(ANSWER_FD + 1)?;
         let null = check(libc::open(
             c"/dev/null".as_ptr(),
             libc::O_RDWR | libc::O_CLOEXEC,

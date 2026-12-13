@@ -50,12 +50,16 @@ pub fn byte(from: &mut File) -> Option<u8> {
     }
 }
 
-pub fn close_from(first: libc::c_int) {
+pub fn close_from(first: libc::c_int) -> io::Result<()> {
     let Ok(start) = libc::c_uint::try_from(first) else {
-        return;
+        return Err(io::Error::from_raw_os_error(libc::EBADF));
     };
     if unsafe { libc::close_range(start, libc::c_uint::MAX, 0) } == 0 {
-        return;
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::ENOSYS) {
+        return Err(error);
     }
     let mut most = libc::rlimit {
         rlim_cur: 0,
@@ -69,6 +73,7 @@ pub fn close_from(first: libc::c_int) {
     for fd in first..top {
         unsafe { libc::close(fd) };
     }
+    Ok(())
 }
 
 pub fn reap(pid: libc::pid_t) -> Option<libc::c_int> {
