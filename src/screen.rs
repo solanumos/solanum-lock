@@ -37,6 +37,7 @@ const DOT: i32 = 8;
 const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
+const PATIENCE: Duration = Duration::from_secs(30);
 
 pub struct Wiring {
     pub request: File,
@@ -50,6 +51,7 @@ pub struct Wiring {
 pub enum Message {
     Answer(bool),
     Told(String),
+    Late(u64),
     Gone,
     Battery(Option<String>),
     Track(Option<String>),
@@ -279,6 +281,8 @@ pub struct Screen {
     secret: Secret,
     request: File,
     answer: Option<File>,
+    sender: Option<Sender<Message>>,
+    asked: u64,
     started: SystemTime,
     name: String,
     time: Time,
@@ -320,6 +324,8 @@ impl Screen {
             secret: Secret::new()?,
             request,
             answer: Some(answer),
+            sender: None,
+            asked: 0,
             started: SystemTime::now(),
             name: text::line(&you::called(), NAME),
             time: clock::now(),
@@ -379,7 +385,24 @@ impl Screen {
         }
         self.pending = true;
         self.wrong = false;
+        self.asked += 1;
+        self.wait(self.asked);
         Act::REDRAW
+    }
+
+    fn wait(&self, asked: u64) {
+        let Some(sender) = self.sender.clone() else {
+            return;
+        };
+        let spawned = thread::Builder::new()
+            .name(String::from("patience"))
+            .spawn(move || {
+                thread::sleep(PATIENCE);
+                sender.send(Message::Late(asked));
+            });
+        if let Err(error) = spawned {
+            log::warn(format_args!("the lock can't time PAM's answer: {error}"));
+        }
     }
 
     fn key(&mut self, key: &Key) -> Act {
@@ -799,6 +822,7 @@ impl Program for Screen {
         let Some(answer) = self.answer.take() else {
             return Act::QUIT;
         };
+        self.sender = Some(sender.clone());
         if !listen(answer, sender.clone()) {
             log::error("the lock can't hear its PAM child, so it quits with the session locked");
             return Act::QUIT;
@@ -854,6 +878,14 @@ impl Program for Screen {
                 }
                 self.told.push(line);
             }
+            Message::Late(asked) if self.pending && asked == self.asked => {
+                log::error(format_args!(
+                    "PAM didn't answer in {} s, so the lock quits with the session locked",
+                    PATIENCE.as_secs()
+                ));
+                return Act::QUIT;
+            }
+            Message::Late(_) => return Act::NONE,
             Message::Gone if self.unlocking => return Act::NONE,
             Message::Gone => {
                 log::error("the PAM child ended, so the lock quits with the session locked");
