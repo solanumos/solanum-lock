@@ -24,7 +24,30 @@ pub const STATE_FD: libc::c_int = 4;
 pub const READY_FD: libc::c_int = 5;
 const TRIES: u32 = 3;
 const PATIENCE: Duration = Duration::from_secs(5);
-const SIGNALS: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGQUIT];
+const SIGNALS: [libc::c_int; 22] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGILL,
+    libc::SIGTRAP,
+    libc::SIGABRT,
+    libc::SIGBUS,
+    libc::SIGFPE,
+    libc::SIGUSR1,
+    libc::SIGSEGV,
+    libc::SIGUSR2,
+    libc::SIGPIPE,
+    libc::SIGALRM,
+    libc::SIGTERM,
+    libc::SIGSTKFLT,
+    libc::SIGXCPU,
+    libc::SIGXFSZ,
+    libc::SIGVTALRM,
+    libc::SIGPROF,
+    libc::SIGIO,
+    libc::SIGPWR,
+    libc::SIGSYS,
+];
 
 enum Run {
     Unlocked,
@@ -36,8 +59,14 @@ pub fn is(word: &OsStr, wanted: &CStr) -> bool {
     word.as_bytes() == wanted.to_bytes()
 }
 
+fn deadly() -> impl Iterator<Item = libc::c_int> {
+    SIGNALS
+        .into_iter()
+        .chain(libc::SIGRTMIN()..=libc::SIGRTMAX())
+}
+
 fn ignore() {
-    for signal in SIGNALS {
+    for signal in deadly() {
         unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
 }
@@ -199,7 +228,7 @@ fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<Fil
             } else if libc::dup2(fd, 3) < 0 {
                 return Err(io::Error::last_os_error());
             }
-            for signal in SIGNALS {
+            for signal in deadly() {
                 libc::signal(signal, libc::SIG_DFL);
             }
             Ok(())
