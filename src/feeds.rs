@@ -25,6 +25,9 @@ const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const DUNST: &str = "org.dunstproject.cmd0";
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(work) {
@@ -267,9 +270,26 @@ pub fn powers(sender: Sender<Message>) {
     });
 }
 
+fn method(power: Power) -> &'static str {
+    match power {
+        Power::Suspend => "Suspend",
+        Power::Hibernate => "Hibernate",
+        Power::Restart => "Reboot",
+        Power::PowerOff => "PowerOff",
+    }
+}
+
 pub fn power(power: Power) {
     spawn("power", move || {
-        let done = Bus::system().and_then(|bus| Logind::new(&bus).power(power));
+        let done = Bus::system().and_then(|bus| {
+            bus.call::<_, ()>(
+                LOGIND,
+                LOGIND_PATH,
+                LOGIND_MANAGER,
+                method(power),
+                &(false,),
+            )
+        });
         if let Err(error) = done {
             log::warn(format_args!("logind didn't {power:?}: {error}"));
         }
