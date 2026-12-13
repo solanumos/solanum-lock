@@ -1,7 +1,11 @@
+use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 
 use solanum_common::paths;
 
@@ -10,6 +14,41 @@ pub const LOCKED: i64 = 1;
 
 pub struct State {
     file: File,
+}
+
+fn session(runtime: &Path) -> io::Result<String> {
+    let display = env::var_os("WAYLAND_DISPLAY")
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| OsString::from("wayland-0"));
+    let socket = runtime.join(display);
+    let unreachable = |error: io::Error| {
+        io::Error::other(format!("the Wayland socket {}: {error}", socket.display()))
+    };
+    let stream = UnixStream::connect(&socket).map_err(unreachable)?;
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = libc::socklen_t::try_from(size_of::<libc::ucred>()).unwrap_or(0);
+    let done = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut peer).cast(),
+            &mut size,
+        )
+    };
+    if done != 0 {
+        return Err(unreachable(io::Error::last_os_error()));
+    }
+    let stat = fs::read_to_string(format!("/proc/{}/stat", peer.pid))?;
+    let started = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().nth(19))
+        .ok_or_else(|| io::Error::other(format!("/proc/{}/stat has no start time", peer.pid)))?;
+    Ok(format!("lock-{}-{started}", peer.pid))
 }
 
 fn region(kind: libc::c_int, byte: i64) -> libc::flock {
@@ -36,6 +75,7 @@ impl State {
                 folder.display()
             )));
         }
+        let name = session(folder.parent().unwrap_or(&folder))?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -43,7 +83,7 @@ impl State {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(folder.join("lock"))?;
+            .open(folder.join(name))?;
         Ok(State { file })
     }
 
