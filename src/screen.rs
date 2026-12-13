@@ -886,6 +886,11 @@ fn serve(wiring: Wiring) -> i32 {
     log::info("locking the session");
     match pixels::lock(screen) {
         Ok(()) => {
+            if let Some(state) = &shared.state {
+                if let Err(error) = state.free(state::RUNNING) {
+                    log::warn(format_args!("the lock's state file: {error}"));
+                }
+            }
             let mut kept = hold(&shared.guard);
             kept.unlocked = true;
             if let Some(mut status) = kept.status.take() {
