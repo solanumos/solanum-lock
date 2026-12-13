@@ -481,6 +481,9 @@ impl Screen {
         if self.wrong {
             return Some((words::t("That password isn't right", &[]), true));
         }
+        if !self.settings.dots {
+            return Some((words::t("Type your password, then press Enter", &[]), false));
+        }
         if self.full {
             return Some((
                 words::t("That's as long as a password goes here", &[]),
@@ -655,7 +658,11 @@ impl Screen {
         };
         canvas.frame(area, 2, self.colours.fg);
         let room = usize::try_from((width - 2 * sizes.gap) / (2 * sizes.dot)).unwrap_or(0);
-        let shown = self.secret.chars().min(room);
+        let shown = if self.settings.dots {
+            self.secret.chars().min(room)
+        } else {
+            0
+        };
         let start = area.x + sizes.gap;
         let middle = top + (height - sizes.dot) / 2;
         for index in 0..shown {
