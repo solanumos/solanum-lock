@@ -49,6 +49,14 @@ const SIGNALS: [libc::c_int; 22] = [
     libc::SIGSYS,
 ];
 
+#[repr(C)]
+struct Action {
+    handler: libc::sighandler_t,
+    flags: libc::c_ulong,
+    restorer: usize,
+    mask: u64,
+}
+
 enum Run {
     Unlocked,
     Ended(bool),
@@ -65,9 +73,34 @@ fn deadly() -> impl Iterator<Item = libc::c_int> {
         .chain(libc::SIGRTMIN()..=libc::SIGRTMAX())
 }
 
+fn hidden() -> std::ops::Range<libc::c_int> {
+    32..libc::SIGRTMIN()
+}
+
+fn handle(signal: libc::c_int, handler: libc::sighandler_t) {
+    let action = Action {
+        handler,
+        flags: 0,
+        restorer: 0,
+        mask: 0,
+    };
+    unsafe {
+        libc::syscall(
+            libc::SYS_rt_sigaction,
+            signal,
+            &raw const action,
+            std::ptr::null_mut::<Action>(),
+            size_of::<u64>(),
+        )
+    };
+}
+
 fn ignore() {
     for signal in deadly() {
         unsafe { libc::signal(signal, libc::SIG_IGN) };
+    }
+    for signal in hidden() {
+        handle(signal, libc::SIG_IGN);
     }
 }
 
@@ -242,6 +275,9 @@ fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<Fil
             }
             for signal in deadly() {
                 libc::signal(signal, libc::SIG_DFL);
+            }
+            for signal in hidden() {
+                handle(signal, libc::SIG_DFL);
             }
             Ok(())
         });
