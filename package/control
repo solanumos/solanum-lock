@@ -1,11 +1,15 @@
 Package: solanum-lock
-Architecture: all
+Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
+Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-lock
-Description: swaylock and the login screen for Solanum
- swaylock's ring in the theme's greys, with Super+L or the system menu, and
- the login screen: SDDM on Wayland with the Solanum theme, which offers
+Description: the lock screen and the login screen for Solanum
+ Solanum's lock screen, on Sway's session lock, with Super+L or the system
+ menu: the clock, the date and your name, a message, the layout and Caps
+ Lock, the battery, the playing track, notifications and the power buttons,
+ each a setting. PAM checks your password in a process of its own, and
+ swaylock takes over if the lock ever ends with the session locked.
+ The login screen: SDDM on Wayland with the Solanum theme, which offers
  larger text, high contrast and an on-screen keyboard.

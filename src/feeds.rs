@@ -1,0 +1,297 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use solanum_common::bus::dunst::{Dunst, Note};
+use solanum_common::bus::logind::{Logind, Power};
+use solanum_common::bus::mpris::{Mpris, Playback, Player};
+use solanum_common::bus::upower::{Battery, Charge, Upower};
+use solanum_common::bus::{Allowed, Bus, Props, Watch};
+use solanum_common::pixels::Sender;
+use solanum_common::sway::{EventType, ipc};
+use solanum_common::{log, words};
+
+use crate::screen::Message;
+use crate::settings::Notes;
+use crate::text;
+
+const AGAIN: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(5);
+const LINE: usize = 60;
+const SHOWN: usize = 3;
+const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
+const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+const DUNST: &str = "org.dunstproject.cmd0";
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(work) {
+        log::warn(format_args!("the lock's {name} line can't start: {error}"));
+    }
+}
+
+fn wait(watch: &mut Option<Watch>) -> bool {
+    match watch {
+        Some(watch) => watch.wait(AGAIN).is_ok(),
+        None => {
+            thread::sleep(AGAIN);
+            true
+        }
+    }
+}
+
+fn battery_line(battery: &Battery) -> String {
+    let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
+    match battery.charge {
+        Charge::Charging => words::t("CHG %d", &[&percent]),
+        _ => words::t("BAT %d", &[&percent]),
+    }
+}
+
+pub fn battery(sender: Sender<Message>) {
+    spawn("battery", move || {
+        let Ok(bus) = Bus::system() else {
+            return;
+        };
+        let upower = Upower::new(&bus);
+        let mut watch = upower.watch().ok();
+        loop {
+            let line = upower
+                .display()
+                .ok()
+                .flatten()
+                .map(|battery| battery_line(&battery));
+            if !sender.send(Message::Battery(line)) || !wait(&mut watch) {
+                return;
+            }
+        }
+    });
+}
+
+fn track_line(players: &[Player]) -> Option<String> {
+    let player = players.iter().find(|player| {
+        player.playback != Playback::Stopped && !text::plain(&player.title).is_empty()
+    })?;
+    let title = text::plain(&player.title);
+    let artists = text::plain(&player.artists.join(", "));
+    let said = if artists.is_empty() {
+        title
+    } else {
+        format!("{title} · {artists}")
+    };
+    let said = match player.playback {
+        Playback::Paused => words::t("Paused: %s", &[&said]),
+        _ => said,
+    };
+    Some(text::cut(&said, LINE))
+}
+
+pub fn track(sender: Sender<Message>) {
+    spawn("track", move || {
+        let Ok(bus) = Bus::session() else {
+            return;
+        };
+        let mpris = Mpris::new(&bus);
+        let mut watch = mpris.watch().ok();
+        loop {
+            let line = mpris
+                .players()
+                .ok()
+                .and_then(|players| track_line(&players));
+            if !sender.send(Message::Track(line)) || !wait(&mut watch) {
+                return;
+            }
+        }
+    });
+}
+
+fn note_line(note: &Note) -> String {
+    let summary = text::plain(&note.summary);
+    let body = text::plain(&text::untagged(&note.body));
+    let said = match (summary.is_empty(), body.is_empty()) {
+        (false, false) => format!("{summary} · {body}"),
+        (false, true) => summary,
+        _ => body,
+    };
+    let app = text::plain(&note.app);
+    let said = match (app.is_empty(), said.is_empty()) {
+        (false, false) => format!("{app}: {said}"),
+        (false, true) => app,
+        (true, false) => said,
+        (true, true) => words::t("Notification", &[]),
+    };
+    text::cut(&said, LINE)
+}
+
+fn counted(count: usize) -> String {
+    if count == 1 {
+        words::t("1 notification", &[])
+    } else {
+        words::t("%d notifications", &[&count])
+    }
+}
+
+fn quiet(bus: &Bus, dunst: &Dunst) -> bool {
+    if dunst.paused().unwrap_or(false) {
+        return true;
+    }
+    let rules: Vec<Props> = bus
+        .call(NOTIFICATIONS, NOTIFICATIONS_PATH, DUNST, "RuleList", &())
+        .unwrap_or_default();
+    rules.iter().any(|rule| {
+        let name = rule
+            .get("name")
+            .and_then(|value| <&str>::try_from(value).ok())
+            .unwrap_or("");
+        let on = rule
+            .get("enabled")
+            .and_then(|value| bool::try_from(value).ok())
+            .unwrap_or(false);
+        on && QUIET.contains(&name)
+    })
+}
+
+struct Since {
+    started: SystemTime,
+    before: Option<(usize, usize)>,
+}
+
+fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<String> {
+    let Ok(history) = dunst.history() else {
+        return Vec::new();
+    };
+    let on_screen = dunst.shown().unwrap_or(0) as usize + dunst.waiting().unwrap_or(0) as usize;
+    let fresh: Vec<&Note> = history
+        .iter()
+        .filter(|note| note.at >= since.started)
+        .collect();
+    let older = history.len() - fresh.len();
+    let (before, shown_before) = *since.before.get_or_insert((older, on_screen));
+    let still = shown_before.saturating_sub(older.saturating_sub(before));
+    let count = fresh.len() + on_screen.saturating_sub(still);
+    if count == 0 || quiet(bus, dunst) {
+        return Vec::new();
+    }
+    if notes != Notes::Text || fresh.is_empty() {
+        return vec![counted(count)];
+    }
+    let mut lines: Vec<String> = fresh
+        .iter()
+        .take(SHOWN)
+        .map(|note| note_line(note))
+        .collect();
+    let more = count - lines.len();
+    if more > 0 {
+        lines.push(words::t("and %d more", &[&more]));
+    }
+    lines
+}
+
+pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
+    spawn("notes", move || {
+        let Ok(bus) = Bus::session() else {
+            return;
+        };
+        let dunst = Dunst::new(&bus);
+        let mut watch = dunst.watch().ok();
+        let mut since = Since {
+            started,
+            before: None,
+        };
+        loop {
+            let lines = note_lines(&bus, &dunst, notes, &mut since);
+            if !sender.send(Message::Notes(lines)) || !wait(&mut watch) {
+                return;
+            }
+        }
+    });
+}
+
+pub fn layout(sender: Sender<Message>) {
+    spawn("layout", move || {
+        let Ok(mut events) =
+            ipc::Connection::new().and_then(|sway| sway.subscribe([EventType::Input]))
+        else {
+            return;
+        };
+        loop {
+            if !sender.send(Message::Layout(keyboard())) {
+                return;
+            }
+            match events.next() {
+                Some(Ok(_) | Err(ipc::Error::SerdeJson(_))) => {}
+                _ => return,
+            }
+        }
+    });
+}
+
+fn keyboard() -> Option<String> {
+    let mut sway = UnixStream::from(ipc::Connection::new().ok()?);
+    sway.set_read_timeout(Some(PATIENCE)).ok()?;
+    sway.set_write_timeout(Some(PATIENCE)).ok()?;
+    sway.write_all(&ipc::CommandType::GetInputs.encode()).ok()?;
+    let mut head = [0; 14];
+    sway.read_exact(&mut head).ok()?;
+    let (magic, rest) = head.split_first_chunk::<6>()?;
+    if *magic != ipc::MAGIC {
+        return None;
+    }
+    let size = u32::from_ne_bytes(*rest.first_chunk::<4>()?);
+    let inputs: Vec<serde_json::Value> =
+        serde_json::from_reader(sway.take(u64::from(size))).ok()?;
+    inputs
+        .iter()
+        .filter(|input| input["type"] == "keyboard")
+        .find_map(|input| {
+            input["xkb_active_layout_name"]
+                .as_str()
+                .map(|name| text::line(name, LINE))
+                .filter(|name| !name.is_empty())
+        })
+}
+
+pub fn powers(sender: Sender<Message>) {
+    spawn("power", move || {
+        let Ok(bus) = Bus::system() else {
+            return;
+        };
+        let logind = Logind::new(&bus);
+        let found = POWERS
+            .into_iter()
+            .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
+            .collect();
+        sender.send(Message::Powers(found));
+    });
+}
+
+fn method(power: Power) -> &'static str {
+    match power {
+        Power::Suspend => "Suspend",
+        Power::Hibernate => "Hibernate",
+        Power::Restart => "Reboot",
+        Power::PowerOff => "PowerOff",
+    }
+}
+
+pub fn power(power: Power) {
+    spawn("power", move || {
+        let done = Bus::system().and_then(|bus| {
+            bus.call::<_, ()>(
+                LOGIND,
+                LOGIND_PATH,
+                LOGIND_MANAGER,
+                method(power),
+                &(false,),
+            )
+        });
+        if let Err(error) = done {
+            log::warn(format_args!("logind didn't {power:?}: {error}"));
+        }
+    });
+}

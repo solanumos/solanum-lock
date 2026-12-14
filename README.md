@@ -1,3 +1,3 @@
 # solanum-lock
 
-swaylock and the login screen for Solanum.
+The lock screen and the login screen for Solanum.

@@ -1,7 +1,6 @@
 color={{ bg_strip }}
 font={{ display }}
 font-size={{ display-size-large }}
-daemonize
 ignore-empty-password
 show-failed-attempts
 indicator-caps-lock
