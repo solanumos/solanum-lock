@@ -289,6 +289,7 @@ pub struct Screen {
     pending: bool,
     wrong: bool,
     full: bool,
+    away: bool,
     told: Vec<String>,
     caps: bool,
     unlocking: bool,
@@ -332,6 +333,7 @@ impl Screen {
             pending: false,
             wrong: false,
             full: false,
+            away: false,
             told: Vec::new(),
             caps: false,
             unlocking: false,
@@ -475,6 +477,9 @@ impl Screen {
     }
 
     fn status(&self) -> Option<(String, bool)> {
+        if self.away {
+            return Some((words::t("Another window has the keyboard", &[]), true));
+        }
         if self.pending {
             return Some((words::t("Checking…", &[]), false));
         }
@@ -854,7 +859,14 @@ impl Program for Screen {
 
     fn input(&mut self, input: &Input) -> Act {
         match input {
-            Input::Key(key) => self.key(key),
+            Input::Key(key) => {
+                let back = std::mem::take(&mut self.away);
+                let act = self.key(key);
+                Act {
+                    redraw: act.redraw || back,
+                    ..act
+                }
+            }
             Input::Modifiers(held) => {
                 let changed = self.caps != held.caps_lock;
                 self.caps = held.caps_lock;
@@ -865,6 +877,23 @@ impl Program for Screen {
             Input::Leave { .. } if self.pressed.take().is_some() => Act::REDRAW,
             _ => Act::NONE,
         }
+    }
+
+    fn focus(&mut self, _place: &Place, focused: bool) -> Act {
+        if focused {
+            return if std::mem::take(&mut self.away) {
+                Act::REDRAW
+            } else {
+                Act::NONE
+            };
+        }
+        if !self.away {
+            log::warn("another window has the keyboard, so the lock wipes what was typed");
+        }
+        self.away = true;
+        self.secret.wipe();
+        self.full = false;
+        Act::REDRAW
     }
 
     fn tick(&mut self) -> Act {
