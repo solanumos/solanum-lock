@@ -1,0 +1,13 @@
+#!/bin/sh
+set -a
+. /usr/share/solanum/desktop/keyboard.sh
+set +a
+config=$(mktemp -p "${XDG_RUNTIME_DIR:-/tmp}" weston.XXXXXX) || exec weston --shell=kiosk "$@"
+{
+  echo '[keyboard]'
+  [ -z "$XKB_DEFAULT_MODEL" ] || printf 'keymap_model=%s\n' "$XKB_DEFAULT_MODEL"
+  [ -z "$XKB_DEFAULT_LAYOUT" ] || printf 'keymap_layout=%s\n' "$XKB_DEFAULT_LAYOUT"
+  [ -z "$XKB_DEFAULT_VARIANT" ] || printf 'keymap_variant=%s\n' "$XKB_DEFAULT_VARIANT"
+  [ -z "$XKB_DEFAULT_OPTIONS" ] || printf 'keymap_options=%s\n' "$XKB_DEFAULT_OPTIONS"
+} >"$config"
+exec weston --config="$config" --shell=kiosk "$@"

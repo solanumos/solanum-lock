@@ -1,0 +1,11 @@
+Package: solanum-lock
+Architecture: all
+Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
+Depends: solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
+Section: x11
+Priority: optional
+Homepage: https://github.com/solanumos/solanum-lock
+Description: swaylock and the login screen for Solanum
+ swaylock's ring in the theme's greys, with Super+L or the system menu, and
+ the login screen: SDDM on Wayland with the Solanum theme, which offers
+ larger text, high contrast and an on-screen keyboard.

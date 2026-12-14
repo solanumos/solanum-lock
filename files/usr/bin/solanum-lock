@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if pgrep -xu "$(id -u)" swaylock >/dev/null; then
+  exit 0
+fi
+exec swaylock -C "$(/usr/lib/solanum/config lock swaylock)" "$@"
