@@ -146,6 +146,7 @@ pub fn run() -> ExitCode {
         }
         Ok(Forked::Parent(_)) => {
             drop(told);
+            drop(state);
             match pipe::byte(&mut ready) {
                 Some(_) => ExitCode::SUCCESS,
                 None => ExitCode::FAILURE,
