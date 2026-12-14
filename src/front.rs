@@ -1,3 +1,5 @@
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::thread;
@@ -36,15 +38,54 @@ fn turn(state: &State) -> Turn {
     }
 }
 
+fn stop(state: &State, pid: libc::pid_t) {
+    log::warn(format_args!(
+        "a picker didn't close in {} s, so the lock stops it",
+        PICKERS.as_secs()
+    ));
+    let still = || matches!(state.holder(state::PICKERS), Ok(Some(holder)) if holder == pid);
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        if io::Error::last_os_error().raw_os_error() == Some(libc::ENOSYS) && still() {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        return;
+    }
+    let Ok(fd) = libc::c_int::try_from(fd) else {
+        return;
+    };
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    if still() {
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(),
+                libc::SIGKILL,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+    }
+}
+
 fn close_pickers(state: &State) {
     let since = Instant::now();
+    let mut stopped = Vec::new();
     loop {
         match state.take(state::PICKERS) {
             Ok(true) => {
                 let _ = state.free(state::PICKERS);
                 return;
             }
-            Ok(false) if since.elapsed() < PICKERS => thread::sleep(PAUSE / 5),
+            Ok(false) if since.elapsed() < PICKERS => {}
+            Ok(false) if since.elapsed() < 2 * PICKERS => {
+                if let Ok(Some(pid)) = state.holder(state::PICKERS) {
+                    if !stopped.contains(&pid) {
+                        stop(state, pid);
+                        stopped.push(pid);
+                    }
+                }
+            }
             Ok(false) => {
                 log::warn("a picker is still open, so the lock goes ahead without it closing");
                 return;
@@ -54,6 +95,7 @@ fn close_pickers(state: &State) {
                 return;
             }
         }
+        thread::sleep(PAUSE / 5);
     }
 }
 

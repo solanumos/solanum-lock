@@ -106,8 +106,12 @@ impl State {
     }
 
     fn set(&self, kind: libc::c_int, byte: i64) -> io::Result<bool> {
+        self.place(libc::F_OFD_SETLK, kind, byte)
+    }
+
+    fn place(&self, how: libc::c_int, kind: libc::c_int, byte: i64) -> io::Result<bool> {
         let mut wanted = region(kind, byte);
-        if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_OFD_SETLK, &mut wanted) } == 0 {
+        if unsafe { libc::fcntl(self.file.as_raw_fd(), how, &mut wanted) } == 0 {
             return Ok(true);
         }
         let error = io::Error::last_os_error();
@@ -122,7 +126,16 @@ impl State {
     }
 
     pub fn share(&self, byte: i64) -> io::Result<bool> {
-        self.set(libc::F_RDLCK, byte)
+        self.place(libc::F_SETLK, libc::F_RDLCK, byte)
+    }
+
+    pub fn holder(&self, byte: i64) -> io::Result<Option<libc::pid_t>> {
+        let mut asked = region(libc::F_WRLCK, byte);
+        if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_GETLK, &mut asked) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let held = asked.l_type != libc::F_UNLCK as libc::c_short;
+        Ok((held && asked.l_pid > 0).then_some(asked.l_pid))
     }
 
     pub fn free(&self, byte: i64) -> io::Result<()> {
