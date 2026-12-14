@@ -252,6 +252,7 @@ fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<Fil
     }
     command.args(["--ready-fd", "3"]).stdin(Stdio::null());
     let fd = told.as_raw_fd();
+    let heard = readiness.as_raw_fd();
     let kept = state.map(|state| state.file().as_raw_fd());
     unsafe {
         command.pre_exec(move || {
@@ -264,8 +265,9 @@ fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<Fil
                 }
             };
             let told = high(fd)?;
+            let heard = high(heard)?;
             let kept = kept.map(high).transpose()?;
-            if libc::dup2(told, 3) < 0 {
+            if libc::dup2(told, 3) < 0 || libc::dup2(heard, READY_FD) < 0 {
                 return Err(io::Error::last_os_error());
             }
             if let Some(kept) = kept {
