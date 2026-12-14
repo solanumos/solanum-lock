@@ -85,6 +85,11 @@ pub fn run() -> ExitCode {
         if let Turn::Locked = turn(state) {
             return ExitCode::SUCCESS;
         }
+        if let Err(error) = state.bump() {
+            log::warn(format_args!(
+                "the lock's state file can't count this lock: {error}"
+            ));
+        }
         close_pickers(state);
     }
     let (mut ready, told) = match pipe::pipe() {

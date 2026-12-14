@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -90,6 +90,19 @@ impl State {
 
     pub fn file(&self) -> &File {
         &self.file
+    }
+
+    pub fn count(&self) -> u64 {
+        let mut bytes = [0; 8];
+        match self.file.read_exact_at(&mut bytes, 0) {
+            Ok(()) => u64::from_le_bytes(bytes),
+            Err(_) => 0,
+        }
+    }
+
+    pub fn bump(&self) -> io::Result<()> {
+        let next = self.count().wrapping_add(1);
+        self.file.write_all_at(&next.to_le_bytes(), 0)
     }
 
     fn set(&self, kind: libc::c_int, byte: i64) -> io::Result<bool> {

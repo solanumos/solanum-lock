@@ -19,6 +19,10 @@ fn locked(state: &State) -> bool {
         .any(|byte| state.held(byte).unwrap_or(false))
 }
 
+fn through(state: &State, seen: u64) -> bool {
+    locked(state) || state.count() != seen
+}
+
 fn close(child: &mut Child) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -52,16 +56,17 @@ pub fn run(words: &[OsString]) -> ExitCode {
             return ExitCode::from(127);
         }
     };
-    loop {
+    let seen = loop {
         let shared = state.share(state::PICKERS).unwrap_or(true);
+        let seen = state.count();
         if locked(&state) {
             return ExitCode::FAILURE;
         }
         if shared {
-            break;
+            break seen;
         }
         thread::sleep(BEAT);
-    }
+    };
     let parent = unsafe { libc::getpid() };
     unsafe {
         command.pre_exec(move || {
@@ -83,6 +88,7 @@ pub fn run(words: &[OsString]) -> ExitCode {
     };
     loop {
         match child.try_wait() {
+            Ok(Some(_)) if through(&state, seen) => return ExitCode::FAILURE,
             Ok(Some(status)) => {
                 return status
                     .code()
@@ -96,7 +102,7 @@ pub fn run(words: &[OsString]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        if locked(&state) {
+        if through(&state, seen) {
             close(&mut child);
             return ExitCode::FAILURE;
         }
