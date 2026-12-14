@@ -38,6 +38,7 @@ const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
 const PATIENCE: Duration = Duration::from_secs(30);
+const SETTLE: Duration = Duration::from_millis(100);
 
 pub struct Wiring {
     pub request: File,
@@ -290,6 +291,7 @@ pub struct Screen {
     wrong: bool,
     full: bool,
     away: bool,
+    leaving: bool,
     told: Vec<String>,
     caps: bool,
     unlocking: bool,
@@ -334,6 +336,7 @@ impl Screen {
             wrong: false,
             full: false,
             away: false,
+            leaving: false,
             told: Vec::new(),
             caps: false,
             unlocking: false,
@@ -860,6 +863,7 @@ impl Program for Screen {
     fn input(&mut self, input: &Input) -> Act {
         match input {
             Input::Key(key) => {
+                self.leaving = false;
                 let back = std::mem::take(&mut self.away);
                 let act = self.key(key);
                 Act {
@@ -880,28 +884,37 @@ impl Program for Screen {
     }
 
     fn focus(&mut self, _place: &Place, focused: bool) -> Act {
-        if focused {
-            return if std::mem::take(&mut self.away) {
-                Act::REDRAW
-            } else {
-                Act::NONE
-            };
+        if !focused {
+            self.leaving = true;
+            return Act::NONE.after(SETTLE);
         }
-        if !self.away {
-            log::warn("another window has the keyboard, so the lock wipes what was typed");
+        self.leaving = false;
+        if std::mem::take(&mut self.away) {
+            Act::REDRAW
+        } else {
+            Act::NONE
         }
-        self.away = true;
-        self.secret.wipe();
-        self.full = false;
-        Act::REDRAW
     }
 
     fn tick(&mut self) -> Act {
+        let left = std::mem::take(&mut self.leaving);
+        if left {
+            if !self.away {
+                log::warn("another window has the keyboard, so the lock wipes what was typed");
+            }
+            self.away = true;
+            self.secret.wipe();
+            self.full = false;
+        }
         let time = clock::now();
         let changed = time.clock != self.time.clock || time.date != self.time.date;
         let wait = time.wait;
         self.time = time;
-        let act = if changed { Act::REDRAW } else { Act::NONE };
+        let act = if changed || left {
+            Act::REDRAW
+        } else {
+            Act::NONE
+        };
         act.after(wait)
     }
 
