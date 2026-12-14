@@ -219,14 +219,26 @@ fn swaylock(config: Option<&Path>, state: Option<&State>, ready: &mut Option<Fil
     }
     command.args(["--ready-fd", "3"]).stdin(Stdio::null());
     let fd = told.as_raw_fd();
+    let kept = state.map(|state| state.file().as_raw_fd());
     unsafe {
         command.pre_exec(move || {
-            if fd == 3 {
-                if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
+            let high = |fd: libc::c_int| {
+                let high = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
+                if high < 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(high)
+                }
+            };
+            let told = high(fd)?;
+            let kept = kept.map(high).transpose()?;
+            if libc::dup2(told, 3) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if let Some(kept) = kept {
+                if libc::dup2(kept, STATE_FD) < 0 {
                     return Err(io::Error::last_os_error());
                 }
-            } else if libc::dup2(fd, 3) < 0 {
-                return Err(io::Error::last_os_error());
             }
             for signal in deadly() {
                 libc::signal(signal, libc::SIG_DFL);
@@ -264,7 +276,13 @@ fn fallback(state: Option<&State>, mut ready: Option<File>) -> i32 {
     let mut misses = 0;
     while misses < TRIES {
         match swaylock(config.as_deref(), state, &mut ready) {
-            Run::Unlocked => return 0,
+            Run::Unlocked => {
+                if let Some(state) = state {
+                    let _ = state.free(state::LOCKED);
+                    let _ = state.free(state::RUNNING);
+                }
+                return 0;
+            }
             Run::Ended(true) => misses = 0,
             Run::Ended(false) => misses += 1,
             Run::Failed(error) => {
