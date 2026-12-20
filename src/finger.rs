@@ -269,10 +269,12 @@ fn saved(bus: &Bus, owner: &str, path: &str) -> Result<usize, Trouble> {
 fn find(bus: &Bus) -> Result<Held, Trouble> {
     let paths: Vec<OwnedObjectPath> = bus
         .call(FPRINT, MANAGER_PATH, MANAGER, "GetDevices", &())
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => Trouble::Never,
-            _ => Trouble::Later,
-        })?;
+        .map_err(
+            |error| match error.to_string().contains(".Error.ServiceUnknown") {
+                true => Trouble::Never,
+                false => Trouble::Later,
+            },
+        )?;
     let owner = owner(bus)?;
     let mut best = None;
     for path in paths {
