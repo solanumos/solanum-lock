@@ -363,13 +363,18 @@ impl Screen {
             self.wrong = true;
             return Act::REDRAW;
         }
+        self.open("PAM says yes")
+    }
+
+    fn open(&mut self, why: &str) -> Act {
         self.unlocking = true;
+        self.secret.wipe();
         if let Some(state) = &self.shared.state {
             if let Err(error) = state.free(state::LOCKED) {
                 log::warn(format_args!("the lock's state file: {error}"));
             }
         }
-        log::info("PAM says yes, so the lock unlocks the session");
+        log::info(format_args!("{why}, so the lock unlocks the session"));
         Act::UNLOCK
     }
 
