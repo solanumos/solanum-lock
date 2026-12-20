@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: lock" >&2
+  exit 1
+}
+
+say() {
+  local IFS=$'\t'
+  printf '%s\n' "$*"
+}
+
+password() {
+  local name state
+  name="$(id -un)"
+  if [[ -e /etc/nologin ]]; then
+    say password desktop fail "Nobody but root can unlock the screen or log in while /etc/nologin is there" "sudo rm /etc/nologin"
+    return
+  fi
+  state="$(LC_ALL=C passwd -S 2>/dev/null | cut -d ' ' -f 2)" || return 0
+  case "$state" in
+    P) say password desktop pass "Your password opens the lock screen" ;;
+    L) say password desktop fail "Your account's password is locked, so nothing you type opens the lock screen" "sudo passwd $name sets a new one" ;;
+    NP) say password desktop warn "Your account has no password, so anyone opens the lock screen with Enter" "passwd sets one" ;;
+  esac
+}
+
+case "${1:-}" in
+  "") password ;;
+  *) usage ;;
+esac
