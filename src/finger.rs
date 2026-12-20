@@ -36,6 +36,7 @@ const LOOK: Duration = Duration::from_secs(5);
 const FIRST: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_secs(60 * 60);
+const SLEPT: Duration = Duration::from_secs(1);
 const FINGERS: [(&str, &str); 10] = [
     ("right-index-finger", "right index finger"),
     ("left-index-finger", "left index finger"),
@@ -90,6 +91,7 @@ struct Held {
     several: bool,
     which: u8,
     state: State,
+    slept: Duration,
 }
 
 struct Watcher {
@@ -172,6 +174,20 @@ fn failed(why: impl std::fmt::Display) -> c_int {
         "solanum-lock: a finger can't unlock here: {why}"
     );
     1
+}
+
+fn clock(which: libc::clockid_t) -> Duration {
+    let mut at = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    unsafe { libc::clock_gettime(which, &mut at) };
+    let seconds = u64::try_from(at.tv_sec).unwrap_or(0);
+    Duration::new(seconds, u32::try_from(at.tv_nsec).unwrap_or(0))
+}
+
+fn slept() -> Duration {
+    clock(libc::CLOCK_BOOTTIME).saturating_sub(clock(libc::CLOCK_MONOTONIC))
 }
 
 fn leave() -> ! {
@@ -297,6 +313,7 @@ fn find(bus: &Bus) -> Result<Held, Trouble> {
         several: count > 1,
         which: 0,
         state: State::Still,
+        slept: slept(),
     })
 }
 
@@ -486,6 +503,9 @@ impl Watcher {
             }
             return Ok(Duration::ZERO);
         };
+        if matches!(held.state, State::Reading(_)) && slept() > held.slept + SLEPT {
+            held.state = State::Ended;
+        }
         match held.state {
             State::Owed => {
                 self.release();
@@ -524,6 +544,7 @@ impl Watcher {
         match started {
             Ok(answer) => {
                 held.state = State::Reading(answer.recv_position());
+                held.slept = slept();
                 Ok(())
             }
             Err(error) => {
@@ -562,6 +583,10 @@ impl Watcher {
         let State::Reading(since) = held.state else {
             return true;
         };
+        if slept() > held.slept + SLEPT {
+            held.state = State::Ended;
+            return true;
+        }
         if signal.message.recv_position() <= since
             || signal.sender != held.owner
             || signal.path != held.path
