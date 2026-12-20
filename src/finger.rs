@@ -80,6 +80,7 @@ enum State {
     Still,
     Reading(Sequence),
     Ended,
+    Owed,
 }
 
 struct Held {
@@ -300,15 +301,23 @@ fn find(bus: &Bus) -> Result<Held, Trouble> {
 }
 
 fn claim(bus: &Bus) -> Result<Held, Trouble> {
-    let held = find(bus)?;
+    let mut held = find(bus)?;
     let claimed: io::Result<()> = bus.call(&held.owner, &held.path, DEVICE, "Claim", &(YOU,));
-    if let Err(error) = claimed {
-        if error.kind() == io::ErrorKind::TimedOut {
-            let _: io::Result<()> = bus.call(&held.owner, &held.path, DEVICE, "Release", &());
+    match claimed {
+        Ok(()) => Ok(held),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            held.state = State::Owed;
+            Ok(held)
         }
-        return Err(Trouble::Later);
+        Err(_) => Err(Trouble::Later),
     }
-    Ok(held)
+}
+
+fn forgettable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        || error
+            .to_string()
+            .contains("net.reactivated.Fprint.Error.ClaimDevice")
 }
 
 impl Watcher {
@@ -417,16 +426,31 @@ impl Watcher {
         }
     }
 
+    fn release(&mut self) {
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        let done: io::Result<()> =
+            self.fprint
+                .call(&held.owner, &held.path, DEVICE, "Release", &());
+        match done {
+            Err(error) if !forgettable(&error) => {
+                held.state = State::Owed;
+                self.later();
+            }
+            _ => self.held = None,
+        }
+    }
+
     fn give_back(&mut self) {
         self.look();
         let Some(held) = self.held.as_ref().filter(|_| !self.asleep) else {
             return;
         };
-        if !matches!(held.state, State::Still) {
+        if matches!(held.state, State::Reading(_) | State::Ended) {
             self.tell("VerifyStop");
         }
-        self.tell("Release");
-        self.held = None;
+        self.release();
     }
 
     fn step(&mut self) -> Result<Duration, Trouble> {
@@ -438,7 +462,17 @@ impl Watcher {
         let stay = (self.here + STAY).saturating_duration_since(now);
         if !self.active || (stay.is_zero() && !spent) {
             self.give_back();
-            return Ok(QUIET);
+            let owed = matches!(
+                self.held,
+                Some(Held {
+                    state: State::Owed,
+                    ..
+                })
+            );
+            return Ok(match owed {
+                true => self.again.saturating_duration_since(Instant::now()),
+                false => QUIET,
+            });
         }
         let rest = self.again.saturating_duration_since(now);
         if !rest.is_zero() {
@@ -453,6 +487,10 @@ impl Watcher {
             return Ok(Duration::ZERO);
         };
         match held.state {
+            State::Owed => {
+                self.release();
+                return Ok(Duration::ZERO);
+            }
             State::Ended => {
                 held.state = State::Still;
                 self.tell("VerifyStop");
