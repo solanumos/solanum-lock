@@ -3,6 +3,7 @@ use std::ffi::{CStr, c_char, c_int};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -75,6 +76,7 @@ struct Shared {
     guard: Mutex<Guard>,
     ready: Mutex<Option<File>>,
     state: Option<State>,
+    touched: AtomicBool,
 }
 
 fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -417,6 +419,7 @@ impl Screen {
                 return Act::NONE;
             }
             Finger::Match => {
+                self.shared.touched.store(true, Ordering::Relaxed);
                 return self.open("fprintd says the finger matches");
             }
             Finger::Ready { .. } => self.reader = Some(finger),
@@ -1124,6 +1127,7 @@ fn serve(wiring: Wiring) -> i32 {
         }),
         ready: Mutex::new(Some(ready)),
         state,
+        touched: AtomicBool::new(false),
     });
     let keeper = Arc::clone(&shared);
     if let Err(error) = thread::Builder::new()
@@ -1151,6 +1155,10 @@ fn serve(wiring: Wiring) -> i32 {
             kept.unlocked = true;
             if let Some(mut status) = kept.status.take() {
                 let _ = status.write_all(b"u");
+            }
+            drop(kept);
+            if shared.touched.load(Ordering::Relaxed) {
+                feeds::screens_on();
             }
             log::info("the session is unlocked");
             0

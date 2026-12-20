@@ -9,7 +9,7 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
-use solanum_common::sway::{EventType, ipc};
+use solanum_common::sway::{EventType, Sway, ipc};
 use solanum_common::{fs, log, paths, words};
 
 use crate::screen::Message;
@@ -273,6 +273,13 @@ fn keyboard() -> Option<String> {
                 .map(|name| text::line(name, LINE))
                 .filter(|name| !name.is_empty())
         })
+}
+
+pub fn screens_on() {
+    let lit = Sway::connect().and_then(|mut sway| sway.run("output * power on"));
+    if let Err(error) = lit {
+        log::warn(format_args!("the screens may stay off: {error}"));
+    }
 }
 
 pub fn powers(sender: Sender<Message>) {
