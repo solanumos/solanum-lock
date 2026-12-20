@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s nullglob
 
 usage() {
   echo "usage: lock" >&2
@@ -46,10 +47,42 @@ ended() {
   fi
 }
 
+login() {
+  local manager start
+  manager="$(LC_ALL=C timeout 3 systemctl show --property=Id --value display-manager.service 2>/dev/null)" || return 0
+  start="$(LC_ALL=C timeout 3 systemctl get-default 2>/dev/null)" || return 0
+  if [[ $manager == display-manager.service ]]; then
+    say login desktop warn "No login screen is set up to start" "sudo dpkg-reconfigure sddm"
+  elif [[ $start != graphical.target ]]; then
+    say login desktop skip "This computer starts on a console, without the login screen" "sudo systemctl set-default graphical.target starts with it"
+  elif [[ $manager != sddm.service ]]; then
+    say login desktop skip "The login screen is ${manager%.service}'s, not Solanum's" "sudo dpkg-reconfigure sddm changes it"
+  else
+    theme
+  fi
+}
+
+theme() {
+  local file found name="" from=""
+  for file in /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+    [[ -r $file ]] || continue
+    found="$(sed -nE '/^\[Theme\]/,/^\[/s/^Current[[:space:]]*=[[:space:]]*//p' "$file" | tail -n 1 | tr -d '[:cntrl:]')"
+    [[ -n $found ]] || continue
+    name="$found"
+    from="$file"
+  done
+  case "$name" in
+    "") ;;
+    solanum) say login desktop pass "The login screen is Solanum's" ;;
+    *) say login desktop skip "The login screen has the theme $name, which $from chooses" "Current=solanum in that file brings Solanum's back" ;;
+  esac
+}
+
 case "${1:-}" in
   "")
     password
     ended
+    login
     ;;
   *) usage ;;
 esac
