@@ -78,11 +78,34 @@ theme() {
   esac
 }
 
+layout() {
+  awk '
+    $1 == "input" { who = $2; gsub(/"/, "", who); $1 = $2 = ""; $0 = $0 }
+    $1 == "{" { $1 = ""; $0 = $0 }
+    $1 == "xkb_layout" && (who == "*" || who == "type:keyboard") { gsub(/"/, "", $2); found = $2 }
+    END { print found }' "$1"
+}
+
+keyboard() {
+  local file found mine="" from="" theirs
+  for file in "$HOME"/.config/solanum/sway/*.conf; do
+    found="$(layout "$file" | tr -d '[:cntrl:]')"
+    [[ -n $found ]] || continue
+    mine="$found"
+    from="${file/#"$HOME"/\~}"
+  done
+  theirs="$(env -u XKB_DEFAULT_LAYOUT sh -c ". /usr/share/solanum/desktop/keyboard.sh && echo \"\${XKB_DEFAULT_LAYOUT:-us}\"")" || return 0
+  [[ -n $mine && ${mine%%,*} != "${theirs%%,*}" ]] || return 0
+  say keyboard desktop warn "Your password may be typed wrong as you log in: the login screen's layout is $theirs, and your desktop's is $mine, from $from" \
+    "Choose $mine in Settings' Keyboard page, which sets both, and take it out of $from"
+}
+
 case "${1:-}" in
   "")
     password
     ended
     login
+    keyboard
     ;;
   *) usage ;;
 esac
