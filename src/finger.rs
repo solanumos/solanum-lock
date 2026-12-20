@@ -300,7 +300,12 @@ fn find(bus: &Bus) -> Result<Held, Trouble> {
 fn claim(bus: &Bus) -> Result<Held, Trouble> {
     let held = find(bus)?;
     let claimed: io::Result<()> = bus.call(&held.owner, &held.path, DEVICE, "Claim", &(YOU,));
-    claimed.map_err(|_| Trouble::Later)?;
+    if let Err(error) = claimed {
+        if error.kind() == io::ErrorKind::TimedOut {
+            let _: io::Result<()> = bus.call(&held.owner, &held.path, DEVICE, "Release", &());
+        }
+        return Err(Trouble::Later);
+    }
     Ok(held)
 }
 
@@ -457,7 +462,7 @@ impl Watcher {
             }
             _ => {}
         }
-        if !self.fprint.has(&held.owner).unwrap_or(false) {
+        if matches!(self.fprint.has(&held.owner), Ok(false)) {
             self.held = None;
             self.later();
             return Ok(Duration::ZERO);
