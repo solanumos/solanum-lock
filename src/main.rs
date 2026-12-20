@@ -1,5 +1,6 @@
 mod clock;
 mod feeds;
+mod finger;
 mod front;
 mod guard;
 mod pam;

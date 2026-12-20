@@ -16,6 +16,7 @@ use solanum_common::{log, words};
 
 use crate::clock::{self, Time};
 use crate::feeds;
+use crate::finger::{self, Finger};
 use crate::guard;
 use crate::pam;
 use crate::pipe;
@@ -39,10 +40,12 @@ const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
 const PATIENCE: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(100);
+const NEAR: Duration = Duration::from_secs(5);
 
 pub struct Wiring {
     pub request: File,
     pub answer: File,
+    pub finger: Option<finger::Ends>,
     pub status: File,
     pub ready: File,
     pub state: Option<State>,
@@ -54,6 +57,7 @@ pub enum Message {
     Told(String),
     Late(u64),
     Gone,
+    Finger(Finger),
     Battery(Option<String>),
     Track(Option<String>),
     Weather(Option<String>),
@@ -231,6 +235,23 @@ fn listen(mut answer: File, sender: Sender<Message>) -> bool {
         .is_ok()
 }
 
+fn feel(mut said: File, sender: Sender<Message>) {
+    let work = move || {
+        while let Some(finger) = Finger::read(&mut said) {
+            if !sender.send(Message::Finger(finger)) {
+                return;
+            }
+        }
+        sender.send(Message::Finger(Finger::Gone));
+    };
+    let spawned = thread::Builder::new()
+        .name(String::from("finger"))
+        .spawn(work);
+    if let Err(error) = spawned {
+        log::warn(format_args!("a finger can't unlock this time: {error}"));
+    }
+}
+
 struct Colours {
     bg: Colour,
     fg: Colour,
@@ -283,6 +304,9 @@ pub struct Screen {
     secret: Secret,
     request: File,
     answer: Option<File>,
+    said: Option<File>,
+    near: Option<File>,
+    seen: Option<Instant>,
     sender: Option<Sender<Message>>,
     asked: u64,
     started: SystemTime,
@@ -295,7 +319,10 @@ pub struct Screen {
     leaving: bool,
     told: Vec<String>,
     caps: bool,
+    covered: bool,
     unlocking: bool,
+    reader: Option<Finger>,
+    felt: Option<Finger>,
     battery: Option<String>,
     track: Option<String>,
     weather: Option<String>,
@@ -315,11 +342,19 @@ fn label(power: Power) -> String {
 }
 
 impl Screen {
-    fn new(shared: Arc<Shared>, request: File, answer: File) -> io::Result<Screen> {
+    fn new(
+        shared: Arc<Shared>,
+        request: File,
+        answer: File,
+        finger: Option<finger::Ends>,
+    ) -> io::Result<Screen> {
         let theme = Theme::current();
+        let settings = Settings::load();
+        let finger = finger.filter(|_| settings.finger);
+        let (near, said) = finger.map(|ends| (ends.near, ends.said)).unzip();
         Ok(Screen {
             shared,
-            settings: Settings::load(),
+            settings,
             colours: Colours {
                 bg: theme.colour("bg"),
                 fg: theme.colour("fg"),
@@ -329,6 +364,9 @@ impl Screen {
             secret: Secret::new()?,
             request,
             answer: Some(answer),
+            said,
+            near,
+            seen: None,
             sender: None,
             asked: 0,
             started: SystemTime::now(),
@@ -341,7 +379,10 @@ impl Screen {
             leaving: false,
             told: Vec::new(),
             caps: false,
+            covered: false,
             unlocking: false,
+            reader: None,
+            felt: None,
             battery: None,
             track: None,
             weather: None,
@@ -364,6 +405,44 @@ impl Screen {
             return Act::REDRAW;
         }
         self.open("PAM says yes")
+    }
+
+    fn finger(&mut self, finger: Finger) -> Act {
+        if self.unlocking {
+            return Act::NONE;
+        }
+        match finger {
+            Finger::Match if !self.covered || self.reader.is_none() => {
+                log::warn("a finger matched with no reader asked, so the match is left out");
+                return Act::NONE;
+            }
+            Finger::Match => {
+                return self.open("fprintd says the finger matches");
+            }
+            Finger::Ready { .. } => self.reader = Some(finger),
+            Finger::Gone => self.reader = None,
+            Finger::Wrong | Finger::Again | Finger::Spent => {
+                if finger == Finger::Spent {
+                    self.reader = None;
+                }
+                self.wrong = false;
+                self.felt = Some(finger);
+            }
+        }
+        Act::REDRAW
+    }
+
+    fn near(&mut self) {
+        if !self.covered || self.seen.is_some_and(|seen| seen.elapsed() < NEAR) {
+            return;
+        }
+        self.seen = Some(Instant::now());
+        if let Some(near) = &mut self.near {
+            let told = near.write_all(b"h");
+            if told.is_err_and(|error| error.kind() != io::ErrorKind::WouldBlock) {
+                self.near = None;
+            }
+        }
     }
 
     fn open(&mut self, why: &str) -> Act {
@@ -389,6 +468,7 @@ impl Screen {
         }
         self.secret.wipe();
         self.full = false;
+        self.felt = None;
         self.told.clear();
         if let Err(error) = sent {
             log::error(format_args!(
@@ -428,6 +508,7 @@ impl Screen {
             return Act::NONE;
         }
         self.wrong = false;
+        self.felt = None;
         let held = key.modifiers;
         if sym == Keysym::Escape || (held.ctrl && (sym == Keysym::u || sym == Keysym::U)) {
             self.secret.wipe();
@@ -487,6 +568,21 @@ impl Screen {
         Act::REDRAW
     }
 
+    fn prompt(&self) -> String {
+        let Some(Finger::Ready { swipe, which }) = self.reader else {
+            return words::t("Type your password, then press Enter", &[]);
+        };
+        let prompt = if swipe {
+            words::t("Type your password, or swipe your finger", &[])
+        } else {
+            words::t("Type your password, or touch the fingerprint reader", &[])
+        };
+        match finger::label(which) {
+            Some(label) => format!("{prompt} ({label})"),
+            None => prompt,
+        }
+    }
+
     fn status(&self) -> Option<(String, bool)> {
         if self.away {
             return Some((words::t("Another window has the keyboard", &[]), true));
@@ -497,8 +593,21 @@ impl Screen {
         if self.wrong {
             return Some((words::t("That password isn't right", &[]), true));
         }
+        match self.felt {
+            Some(Finger::Wrong) => {
+                return Some((words::t("That finger didn't match", &[]), true));
+            }
+            Some(Finger::Again) => {
+                return Some((words::t("That didn't read. Try again", &[]), false));
+            }
+            Some(Finger::Spent) => {
+                let said = words::t("Too many wrong fingers. Type your password", &[]);
+                return Some((said, true));
+            }
+            _ => {}
+        }
         if !self.settings.dots {
-            return Some((words::t("Type your password, then press Enter", &[]), false));
+            return Some((self.prompt(), false));
         }
         if self.full {
             return Some((
@@ -507,7 +616,7 @@ impl Screen {
             ));
         }
         if self.secret.is_empty() {
-            return Some((words::t("Type your password, then press Enter", &[]), false));
+            return Some((self.prompt(), false));
         }
         None
     }
@@ -858,6 +967,9 @@ impl Program for Screen {
             log::error("the lock can't hear its PAM child, so it quits with the session locked");
             return Act::QUIT;
         }
+        if let Some(said) = self.said.take() {
+            feel(said, sender.clone());
+        }
         if self.settings.battery {
             feeds::battery(sender.clone());
         }
@@ -880,6 +992,7 @@ impl Program for Screen {
     }
 
     fn input(&mut self, input: &Input) -> Act {
+        self.near();
         match input {
             Input::Key(key) => {
                 self.leaving = false;
@@ -940,6 +1053,7 @@ impl Program for Screen {
     fn message(&mut self, message: Message) -> Act {
         match message {
             Message::Answer(yes) => return self.answered(yes),
+            Message::Finger(finger) => return self.finger(finger),
             Message::Told(line) => {
                 if !self.pending || line.is_empty() || self.told.len() >= pam::MESSAGES {
                     return Act::NONE;
@@ -970,6 +1084,8 @@ impl Program for Screen {
     }
 
     fn locked(&mut self) -> Act {
+        self.covered = true;
+        self.near();
         if !self.unlocking {
             if let Some(state) = &self.shared.state {
                 if let Err(error) = state.take(state::LOCKED) {
@@ -993,6 +1109,7 @@ fn serve(wiring: Wiring) -> i32 {
     let Wiring {
         request,
         answer,
+        finger,
         status,
         ready,
         state,
@@ -1015,7 +1132,7 @@ fn serve(wiring: Wiring) -> i32 {
     {
         log::warn(format_args!("the lock can't watch its guard: {error}"));
     }
-    let screen = match Screen::new(Arc::clone(&shared), request, answer) {
+    let screen = match Screen::new(Arc::clone(&shared), request, answer, finger) {
         Ok(screen) => screen,
         Err(error) => {
             log::error(format_args!("the lock can't start: {error}"));
