@@ -56,6 +56,7 @@ pub enum Message {
     Gone,
     Battery(Option<String>),
     Track(Option<String>),
+    Weather(Option<String>),
     Notes(Vec<String>),
     Layout(Option<String>),
     Powers(Vec<Power>),
@@ -297,6 +298,7 @@ pub struct Screen {
     unlocking: bool,
     battery: Option<String>,
     track: Option<String>,
+    weather: Option<String>,
     notes: Vec<String>,
     layout: Option<String>,
     powers: Vec<Power>,
@@ -342,6 +344,7 @@ impl Screen {
             unlocking: false,
             battery: None,
             track: None,
+            weather: None,
             notes: Vec::new(),
             layout: None,
             powers: Vec::new(),
@@ -565,6 +568,14 @@ impl Screen {
                 face: Face::Body,
                 size: sizes.body,
                 text: track.clone(),
+                colour: self.colours.muted,
+            });
+        }
+        if let Some(weather) = &self.weather {
+            rows.push(Row {
+                face: Face::Body,
+                size: sizes.body,
+                text: weather.clone(),
                 colour: self.colours.muted,
             });
         }
@@ -848,6 +859,9 @@ impl Program for Screen {
         if self.settings.track {
             feeds::track(sender.clone());
         }
+        if self.settings.weather {
+            feeds::weather(sender.clone());
+        }
         if self.settings.notes != Notes::Hidden {
             feeds::notes(sender.clone(), self.settings.notes, self.started);
         }
@@ -942,6 +956,7 @@ impl Program for Screen {
             }
             Message::Battery(line) => self.battery = line,
             Message::Track(line) => self.track = line,
+            Message::Weather(line) => self.weather = line,
             Message::Notes(lines) => self.notes = lines,
             Message::Layout(line) => self.layout = line,
             Message::Powers(found) => self.powers = found,

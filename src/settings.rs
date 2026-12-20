@@ -28,6 +28,7 @@ pub struct Settings {
     pub caps_lock: bool,
     pub battery: bool,
     pub track: bool,
+    pub weather: bool,
     pub notes: Notes,
     pub power: bool,
 }
@@ -55,6 +56,7 @@ impl Settings {
             caps_lock: conf.yes("caps_lock").unwrap_or(true),
             battery: conf.yes("battery").unwrap_or(true),
             track: conf.yes("track").unwrap_or(true),
+            weather: conf.yes("weather").unwrap_or(true),
             notes,
             power: conf.yes("power").unwrap_or(true),
         }
