@@ -13,7 +13,7 @@ use solanum_common::{config, log};
 
 use crate::pipe::{self, Forked};
 use crate::state::{self, State};
-use crate::{pam, screen};
+use crate::{finger, pam, screen};
 
 pub const NAME: &CStr = c"solanum-lock";
 pub const WORD: &CStr = c"guard";
@@ -148,10 +148,21 @@ fn guard(state: Option<State>, ready: File) -> i32 {
     };
     drop(request_read);
     drop(answer_write);
+    let mut helpers = vec![pam];
+    let finger = match finger::start() {
+        Ok((pid, ends)) => {
+            helpers.push(pid);
+            Some(ends)
+        }
+        Err(error) => {
+            log::warn(format_args!("a finger can't unlock this time: {error}"));
+            None
+        }
+    };
     let (status_read, status_write) = match pipe::pipe() {
         Ok(ends) => ends,
         Err(error) => {
-            stop(pam);
+            helpers.into_iter().for_each(stop);
             log::error(format_args!("the lock can't start: {error}"));
             return fallback(state.as_ref(), Some(ready));
         }
@@ -162,6 +173,7 @@ fn guard(state: Option<State>, ready: File) -> i32 {
             screen::run(screen::Wiring {
                 request: request_write,
                 answer: answer_read,
+                finger,
                 status: status_write,
                 ready,
                 state,
@@ -170,16 +182,17 @@ fn guard(state: Option<State>, ready: File) -> i32 {
         }
         Ok(Forked::Parent(pid)) => pid,
         Err(error) => {
-            stop(pam);
+            helpers.into_iter().for_each(stop);
             log::error(format_args!("the lock can't start its screen: {error}"));
             return fallback(state.as_ref(), Some(ready));
         }
     };
     drop(request_write);
     drop(answer_read);
+    drop(finger);
     drop(status_write);
     ignore();
-    watch(status_read, state, Some(ready), Some(pam), Some(lock))
+    watch(status_read, state, Some(ready), helpers, Some(lock))
 }
 
 fn adopt(fd: libc::c_int) -> Option<File> {
@@ -205,7 +218,7 @@ pub fn resume(words: &[OsString]) -> ExitCode {
     };
     let ready = if has(READY) { adopt(READY_FD) } else { None };
     ignore();
-    match watch(status, state, ready, None, None) {
+    match watch(status, state, ready, Vec::new(), None) {
         0 => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     }
@@ -215,7 +228,7 @@ fn watch(
     mut status: File,
     state: Option<State>,
     ready: Option<File>,
-    pam: Option<libc::pid_t>,
+    helpers: Vec<libc::pid_t>,
     lock: Option<libc::pid_t>,
 ) -> i32 {
     let mut unlocked = false;
@@ -224,14 +237,10 @@ fn watch(
     }
     let ended = lock.and_then(pipe::reap).map(pipe::ending);
     if unlocked {
-        if let Some(pam) = pam {
-            finish(pam);
-        }
+        helpers.into_iter().for_each(finish);
         return 0;
     }
-    if let Some(pam) = pam {
-        stop(pam);
-    }
+    helpers.into_iter().for_each(stop);
     match ended {
         Some(ended) => log::warn(format_args!(
             "the lock ended with {ended} and the session locked; swaylock takes over"

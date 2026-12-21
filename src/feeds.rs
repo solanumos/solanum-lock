@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use solanum_common::bus::dunst::{Dunst, Note};
 use solanum_common::bus::logind::{Logind, Power};
@@ -9,8 +9,8 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
-use solanum_common::sway::{EventType, ipc};
-use solanum_common::{log, words};
+use solanum_common::sway::{EventType, Sway, ipc};
+use solanum_common::{fs, log, paths, words};
 
 use crate::screen::Message;
 use crate::settings::Notes;
@@ -19,6 +19,8 @@ use crate::text;
 const AGAIN: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(5);
 const LINE: usize = 60;
+const WEATHER: u64 = 64 * 1024;
+const KEPT: Duration = Duration::from_secs(3 * 60 * 60);
 const SHOWN: usize = 3;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
 const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
@@ -106,6 +108,23 @@ pub fn track(sender: Sender<Message>) {
             if !sender.send(Message::Track(line)) || !wait(&mut watch) {
                 return;
             }
+        }
+    });
+}
+
+fn weather_line() -> Option<String> {
+    let text = fs::read_text(&paths::cache().join("weather.json"), WEATHER).ok()?;
+    let weather: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let fetched = Duration::from_secs(weather["fetched"].as_u64()?);
+    let age = SystemTime::now().duration_since(UNIX_EPOCH.checked_add(fetched)?);
+    let line = text::line(weather["summary"].as_str()?, LINE);
+    (age.is_ok_and(|age| age < KEPT) && !line.is_empty()).then_some(line)
+}
+
+pub fn weather(sender: Sender<Message>) {
+    spawn("weather", move || {
+        while sender.send(Message::Weather(weather_line())) {
+            thread::sleep(AGAIN);
         }
     });
 }
@@ -254,6 +273,13 @@ fn keyboard() -> Option<String> {
                 .map(|name| text::line(name, LINE))
                 .filter(|name| !name.is_empty())
         })
+}
+
+pub fn screens_on() {
+    let lit = Sway::connect().and_then(|mut sway| sway.run("output * power on"));
+    if let Err(error) = lit {
+        log::warn(format_args!("the screens may stay off: {error}"));
+    }
 }
 
 pub fn powers(sender: Sender<Message>) {
