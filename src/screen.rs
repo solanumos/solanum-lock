@@ -262,6 +262,7 @@ struct Colours {
     bg: Colour,
     fg: Colour,
     muted: Colour,
+    shade: Colour,
 }
 
 struct Row {
@@ -350,6 +351,7 @@ pub struct Screen {
     layout: Option<String>,
     powers: Vec<Power>,
     buttons: HashMap<Place, Vec<(Rect, Power)>>,
+    pointed: Option<(Place, Power)>,
     pressed: Option<(Place, Power)>,
     chosen: Option<usize>,
     sure: Option<Power>,
@@ -381,6 +383,7 @@ impl Screen {
                 bg: theme.colour("bg"),
                 fg: theme.colour("fg"),
                 muted: theme.colour("fg-2"),
+                shade: theme.colour("dim"),
             },
             sizes: Sizes::at(1.0),
             secret: Secret::new()?,
@@ -412,6 +415,7 @@ impl Screen {
             layout: None,
             powers: Vec::new(),
             buttons: HashMap::new(),
+            pointed: None,
             pressed: None,
             chosen: None,
             sure: None,
@@ -615,6 +619,25 @@ impl Screen {
             .iter()
             .find(|(area, _)| area.contains(x, y))
             .map(|(_, power)| *power)
+    }
+
+    fn point(&mut self, place: &Place, x: f64, y: f64) -> Act {
+        let pointed = self.button(place, x, y).map(|power| (place.clone(), power));
+        if pointed == self.pointed {
+            return Act::NONE;
+        }
+        self.pointed = pointed;
+        Act::REDRAW
+    }
+
+    fn leave(&mut self) -> Act {
+        let pointed = self.pointed.take().is_some();
+        let pressed = self.pressed.take().is_some();
+        if pointed || pressed {
+            Act::REDRAW
+        } else {
+            Act::NONE
+        }
     }
 
     fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
@@ -949,12 +972,14 @@ impl Screen {
                 width: width + 2 * PAD,
                 height: high,
             };
-            let pressed = self
-                .pressed
-                .as_ref()
-                .is_some_and(|(at, held)| at == place && held == power);
-            let (ground, ink) = if pressed || self.chosen == Some(at) {
+            let here = |held: &Option<(Place, Power)>| {
+                held.as_ref()
+                    .is_some_and(|(at, held)| at == place && held == power)
+            };
+            let (ground, ink) = if self.chosen == Some(at) || here(&self.pressed) {
                 (self.colours.fg, self.colours.bg)
+            } else if here(&self.pointed) {
+                (self.colours.shade, self.colours.fg)
             } else {
                 (self.colours.bg, self.colours.muted)
             };
@@ -1084,10 +1109,13 @@ impl Program for Screen {
                 self.caps = held.caps_lock;
                 if changed { Act::REDRAW } else { Act::NONE }
             }
+            Input::Enter { place, x, y } | Input::Motion { place, x, y } => {
+                self.point(place, *x, *y)
+            }
             Input::Press { place, x, y, .. } => self.press(place, *x, *y),
             Input::Release { place, x, y, .. } => self.release(place, *x, *y),
-            Input::Leave { .. } if self.pressed.take().is_some() => Act::REDRAW,
-            _ => Act::NONE,
+            Input::Leave { .. } => self.leave(),
+            Input::Scroll { .. } => Act::NONE,
         }
     }
 
