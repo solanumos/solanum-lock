@@ -466,6 +466,7 @@ impl Screen {
         let settings = Settings::load();
         let finger = finger.filter(|_| settings.finger);
         let (near, said) = finger.map(|ends| (ends.near, ends.said)).unzip();
+        let time = clock::now(settings.half);
         Ok(Screen {
             shared,
             settings,
@@ -486,7 +487,7 @@ impl Screen {
             asked: 0,
             started: SystemTime::now(),
             name: text::line(&you::called(), NAME),
-            time: clock::now(),
+            time,
             pending: false,
             wrong: false,
             full: false,
@@ -1214,7 +1215,7 @@ impl Program for Screen {
             self.secret.wipe();
             self.full = false;
         }
-        let time = clock::now();
+        let time = clock::now(self.settings.half);
         let changed = time.clock != self.time.clock || time.date != self.time.date;
         let wait = time.wait;
         self.time = time;

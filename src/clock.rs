@@ -1,6 +1,8 @@
 use std::ffi::CStr;
 use std::time::Duration;
 
+use solanum_common::words::t;
+
 const LONGEST: Duration = Duration::from_secs(5);
 const LATE: Duration = Duration::from_millis(50);
 
@@ -21,7 +23,15 @@ fn format(at: &libc::tm, pattern: &CStr) -> String {
     String::from_utf8_lossy(&room[..length.min(room.len())]).into_owned()
 }
 
-pub fn now() -> Time {
+fn hours(at: &libc::tm, half: bool) -> String {
+    if !half {
+        return format(at, c"%H:%M");
+    }
+    let part = if at.tm_hour < 12 { "AM" } else { "PM" };
+    format!("{} {}", format(at, c"%-I:%M"), t(part, &[]))
+}
+
+pub fn now(half: bool) -> Time {
     let seconds = unsafe { libc::time(std::ptr::null_mut()) };
     let mut at: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&seconds, &mut at) }.is_null() {
@@ -33,7 +43,7 @@ pub fn now() -> Time {
     }
     let left = u64::try_from(60 - at.tm_sec.clamp(0, 59)).unwrap_or(60);
     Time {
-        clock: format(&at, c"%H:%M"),
+        clock: hours(&at, half),
         date: format(&at, c"%A %-d %B"),
         wait: Duration::from_secs(left).min(LONGEST) + LATE,
     }
