@@ -36,6 +36,7 @@ const GAP: i32 = 11;
 const MARGIN: i32 = 44;
 const FIELD: i32 = 352;
 const DOT: i32 = 8;
+const BLOCK: i32 = 4;
 const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
@@ -337,6 +338,7 @@ pub struct Screen {
     powers: Vec<Power>,
     buttons: HashMap<Place, Vec<(Rect, Power)>>,
     pressed: Option<(Place, Power)>,
+    chosen: Option<usize>,
 }
 
 fn label(power: Power) -> String {
@@ -397,6 +399,7 @@ impl Screen {
             powers: Vec::new(),
             buttons: HashMap::new(),
             pressed: None,
+            chosen: None,
         })
     }
 
@@ -508,6 +511,9 @@ impl Screen {
     fn key(&mut self, key: &Key) -> Act {
         self.caps = key.modifiers.caps_lock;
         let sym = key.sym;
+        if let Some(act) = self.choose(sym) {
+            return act;
+        }
         if sym == Keysym::Return || sym == Keysym::KP_Enter || sym == Keysym::ISO_Enter {
             return self.submit();
         }
@@ -546,6 +552,35 @@ impl Screen {
         Act::REDRAW
     }
 
+    fn choose(&mut self, sym: Keysym) -> Option<Act> {
+        let last = self.powers.len().checked_sub(1)?;
+        let chosen = self.chosen.map(|at| at.min(last));
+        let next = match (sym, chosen) {
+            (Keysym::Tab, None) => Some(0),
+            (Keysym::Tab, Some(at)) => (at < last).then_some(at + 1),
+            (Keysym::ISO_Left_Tab, None) => Some(last),
+            (Keysym::ISO_Left_Tab, Some(at)) => at.checked_sub(1),
+            (Keysym::Left, Some(at)) => Some(at.saturating_sub(1)),
+            (Keysym::Right, Some(at)) => Some((at + 1).min(last)),
+            (Keysym::Escape, Some(_)) => None,
+            (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter | Keysym::space, Some(at)) => {
+                self.ask(self.powers[at]);
+                None
+            }
+            _ => {
+                self.chosen = None;
+                return None;
+            }
+        };
+        self.chosen = next;
+        Some(Act::REDRAW)
+    }
+
+    fn ask(&self, power: Power) {
+        log::info(format_args!("asking logind to {power:?}"));
+        feeds::power(power);
+    }
+
     fn button(&self, place: &Place, x: f64, y: f64) -> Option<Power> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         self.buttons
@@ -569,8 +604,7 @@ impl Screen {
             return Act::NONE;
         };
         if at == *place && self.button(place, x, y) == Some(power) {
-            log::info(format_args!("asking logind to {power:?}"));
-            feeds::power(power);
+            self.ask(power);
         }
         Act::REDRAW
     }
@@ -863,8 +897,8 @@ impl Screen {
     fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         let sizes = self.sizes;
         let mut found = Vec::new();
-        let mut right = canvas.width() - sizes.margin / 2;
-        for power in self.powers.iter().rev() {
+        let mut right = canvas.width() - sizes.margin / 2 - BLOCK;
+        for (at, power) in self.powers.iter().enumerate().rev() {
             let text = label(*power);
             let (width, height) = canvas.measure(Face::Display, sizes.label, &text);
             let area = Rect {
@@ -873,15 +907,24 @@ impl Screen {
                 width: width + 2 * sizes.gap,
                 height: height + 2 * sizes.gap,
             };
-            let pressed = self
-                .pressed
-                .as_ref()
-                .is_some_and(|(at, held)| at == place && held == power);
+            let pressed = self.chosen == Some(at)
+                || self
+                    .pressed
+                    .as_ref()
+                    .is_some_and(|(at, held)| at == place && held == power);
             let (fill, ink) = if pressed {
                 (self.colours.fg, self.colours.bg)
             } else {
                 (self.colours.bg, self.colours.fg)
             };
+            if !pressed {
+                let block = Rect {
+                    x: area.x + BLOCK,
+                    y: area.y + BLOCK,
+                    ..area
+                };
+                canvas.rect(block, self.colours.fg);
+            }
             canvas.rect(area, fill);
             canvas.frame(area, 2, self.colours.fg);
             canvas.text(
@@ -893,7 +936,7 @@ impl Screen {
                 ink,
             );
             found.push((area, *power));
-            right = area.x - sizes.gap;
+            right = area.x - sizes.gap - BLOCK;
         }
         self.buttons.insert(place.clone(), found);
     }
