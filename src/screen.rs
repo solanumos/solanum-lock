@@ -16,7 +16,7 @@ use solanum_common::theme::{Colour, Theme};
 use solanum_common::{log, words};
 
 use crate::clock::{self, Time};
-use crate::feeds;
+use crate::feeds::{self, Noted};
 use crate::finger::{self, Finger};
 use crate::guard;
 use crate::pam;
@@ -39,8 +39,10 @@ const CORNER: i32 = 28;
 const APART: i32 = 24;
 const REACH: i32 = 28;
 const PAD: i32 = 8;
+const LEADING: i32 = 4;
 const FIELD: i32 = 352;
 const DOT: i32 = 8;
+const JOINT: &str = "  ·  ";
 const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
@@ -67,7 +69,7 @@ pub enum Message {
     Battery(Option<String>),
     Track(Option<String>),
     Weather(Option<String>),
-    Notes(Vec<String>),
+    Notes(Noted),
     Layout(Option<String>),
     Powers(Vec<Power>),
 }
@@ -329,6 +331,63 @@ fn air(size: u32) -> i32 {
     3 * grid(size)
 }
 
+fn cut(canvas: &Canvas<'_>, face: Face, size: u32, text: &str, room: i32) -> (String, i32) {
+    let mut left = text.chars().count();
+    let mut out = text.to_string();
+    loop {
+        let (width, _) = canvas.measure(face, size, &out);
+        if width <= room || left <= 1 {
+            return (out, width);
+        }
+        let less = i64::from(room) * left as i64 / i64::from(width);
+        left = usize::try_from(less).unwrap_or(1).clamp(1, left - 1);
+        out = text::cut(text, left);
+    }
+}
+
+fn flow(
+    canvas: &Canvas<'_>,
+    (face, size): (Face, u32),
+    parts: &[&str],
+    joint: &str,
+    room: i32,
+) -> Vec<String> {
+    let room = room.max(0);
+    let whole = parts.join(joint);
+    if canvas.measure(face, size, &whole).0 <= room {
+        return vec![whole];
+    }
+    let parts: Vec<(String, i32)> = parts
+        .iter()
+        .map(|part| cut(canvas, face, size, part, room))
+        .collect();
+    let (between, _) = canvas.measure(face, size, joint);
+    let fill = |room: i32| {
+        let mut lines: Vec<(String, i32)> = Vec::new();
+        for (part, width) in &parts {
+            match lines.last_mut() {
+                Some((line, used)) if *used + between + width <= room => {
+                    line.push_str(joint);
+                    line.push_str(part);
+                    *used += between + width;
+                }
+                _ => lines.push((part.clone(), *width)),
+            }
+        }
+        lines
+    };
+    let widest = parts.iter().map(|(_, width)| *width).max().unwrap_or(room);
+    let mut lines = fill(room);
+    for less in (widest..room).rev() {
+        let tried = fill(less);
+        if tried.len() > lines.len() {
+            break;
+        }
+        lines = tried;
+    }
+    lines.into_iter().map(|(line, _)| line).collect()
+}
+
 pub struct Screen {
     shared: Arc<Shared>,
     settings: Settings,
@@ -359,7 +418,7 @@ pub struct Screen {
     battery: Option<String>,
     track: Option<String>,
     weather: Option<String>,
-    notes: Vec<String>,
+    notes: Noted,
     layout: Option<String>,
     powers: Vec<Power>,
     buttons: HashMap<Place, Vec<(Rect, Power)>>,
@@ -423,7 +482,7 @@ impl Screen {
             battery: None,
             track: None,
             weather: None,
-            notes: Vec::new(),
+            notes: Noted::default(),
             layout: None,
             powers: Vec::new(),
             buttons: HashMap::new(),
@@ -767,26 +826,37 @@ impl Screen {
         (rows, lead)
     }
 
-    fn below(&self) -> Vec<Row> {
+    fn below(&self, canvas: &Canvas<'_>) -> Vec<Row> {
         let sizes = self.sizes;
-        let row = |face, size, text: &String| Row {
-            face,
-            size,
-            text: text.clone(),
+        let wide = canvas.width() - 2 * sizes.corner;
+        let row = |text: String, above| Row {
+            face: Face::Body,
+            size: sizes.body,
+            text,
             colour: self.colours.muted,
-            above: sizes.gap / 2,
+            above,
         };
-        let said = [&self.track, &self.weather].into_iter().flatten();
         let mut rows: Vec<Row> = self
             .notes
+            .lines
             .iter()
-            .chain(said)
-            .map(|line| row(Face::Body, sizes.body, line))
+            .map(|note| row(note.clone(), LEADING))
             .collect();
-        if let Some(battery) = &self.battery {
-            rows.push(row(Face::Display, sizes.label, battery));
+        let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather, &self.battery]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !parts.is_empty() {
+            let lines = flow(canvas, (Face::Body, sizes.body), &parts, JOINT, wide);
+            for (at, line) in lines.into_iter().enumerate() {
+                rows.push(row(line, if at == 0 { sizes.gap } else { LEADING }));
+            }
         }
-        rows.retain(|row| !row.text.is_empty());
+        if let Some(first) = rows.first_mut() {
+            first.above = sizes.gap;
+        }
         rows
     }
 
@@ -819,7 +889,7 @@ impl Screen {
                 .sum()
         };
         let (rows, lead) = self.rows();
-        let below = self.below();
+        let below = self.below(canvas);
         let told = i32::try_from(self.told.len()).unwrap_or(0) * line;
         let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + line;
         let more = told + sizes.gap + label;
@@ -1140,7 +1210,7 @@ impl Program for Screen {
             Message::Battery(line) => self.battery = line,
             Message::Track(line) => self.track = line,
             Message::Weather(line) => self.weather = line,
-            Message::Notes(lines) => self.notes = lines,
+            Message::Notes(notes) => self.notes = notes,
             Message::Layout(line) => self.layout = line,
             Message::Powers(found) => self.powers = found,
         }

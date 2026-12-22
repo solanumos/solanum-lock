@@ -31,6 +31,12 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 
+#[derive(Default)]
+pub struct Noted {
+    pub count: Option<String>,
+    pub lines: Vec<String>,
+}
+
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(work) {
         log::warn(format_args!("the lock's {name} line can't start: {error}"));
@@ -50,8 +56,8 @@ fn wait(watch: &mut Option<Watch>) -> bool {
 fn battery_line(battery: &Battery) -> String {
     let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
     match battery.charge {
-        Charge::Charging => words::t("CHARGING %d%%", &[&percent]),
-        _ => words::t("BAT %d%%", &[&percent]),
+        Charge::Charging => words::t("Battery %d%%, charging", &[&percent]),
+        _ => words::t("Battery %d%%", &[&percent]),
     }
 }
 
@@ -84,7 +90,7 @@ fn track_line(players: &[Player]) -> Option<String> {
     let said = if artists.is_empty() {
         title
     } else {
-        format!("{title} · {artists}")
+        format!("{title}, {artists}")
     };
     let said = match player.playback {
         Playback::Paused => words::t("Paused: %s", &[&said]),
@@ -180,9 +186,9 @@ struct Since {
     before: Option<(usize, usize)>,
 }
 
-fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<String> {
+fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
     let Ok(history) = dunst.history() else {
-        return Vec::new();
+        return Noted::default();
     };
     let on_screen = dunst.shown().unwrap_or(0) as usize + dunst.waiting().unwrap_or(0) as usize;
     let fresh: Vec<&Note> = history
@@ -194,10 +200,13 @@ fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<
     let still = shown_before.saturating_sub(older.saturating_sub(before));
     let count = fresh.len() + on_screen.saturating_sub(still);
     if count == 0 || quiet(bus, dunst) {
-        return Vec::new();
+        return Noted::default();
     }
     if notes != Notes::Text || fresh.is_empty() {
-        return vec![counted(count)];
+        return Noted {
+            count: Some(counted(count)),
+            lines: Vec::new(),
+        };
     }
     let mut lines: Vec<String> = fresh
         .iter()
@@ -208,7 +217,7 @@ fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<
     if more > 0 {
         lines.push(words::t("and %d more", &[&more]));
     }
-    lines
+    Noted { count: None, lines }
 }
 
 pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
@@ -223,8 +232,8 @@ pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
             before: None,
         };
         loop {
-            let lines = note_lines(&bus, &dunst, notes, &mut since);
-            if !sender.send(Message::Notes(lines)) || !wait(&mut watch) {
+            let noted = noted(&bus, &dunst, notes, &mut since);
+            if !sender.send(Message::Notes(noted)) || !wait(&mut watch) {
                 return;
             }
         }
