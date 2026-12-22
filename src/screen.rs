@@ -41,6 +41,7 @@ const REACH: i32 = 28;
 const PAD: i32 = 8;
 const LEADING: i32 = 4;
 const FIELD: i32 = 352;
+const MEASURE: i32 = 528;
 const DOT: i32 = 8;
 const JOINT: &str = "  ·  ";
 const NAME: usize = 60;
@@ -279,6 +280,10 @@ struct Row {
 struct Page {
     rows: Vec<Row>,
     lead: i32,
+    said: Vec<String>,
+    loud: bool,
+    kept: i32,
+    told: Vec<String>,
     below: Vec<Row>,
     top: i32,
     over: i32,
@@ -386,6 +391,19 @@ fn flow(
         lines = tried;
     }
     lines.into_iter().map(|(line, _)| line).collect()
+}
+
+fn wrapped(canvas: &Canvas<'_>, row: Row, room: i32) -> Vec<Row> {
+    let words: Vec<&str> = row.text.split(' ').collect();
+    flow(canvas, (row.face, row.size), &words, " ", room)
+        .into_iter()
+        .enumerate()
+        .map(|(at, text)| Row {
+            text,
+            above: if at == 0 { row.above } else { 0 },
+            ..row
+        })
+        .collect()
 }
 
 pub struct Screen {
@@ -791,7 +809,7 @@ impl Screen {
         None
     }
 
-    fn rows(&self) -> (Vec<Row>, i32) {
+    fn rows(&self, canvas: &Canvas<'_>) -> (Vec<Row>, i32) {
         let sizes = self.sizes;
         let row = |face, size, text: &String, colour, above| Row {
             face,
@@ -823,7 +841,9 @@ impl Screen {
             rows.push(row(Face::Body, sizes.body, message, muted, lead));
             lead = sizes.gap;
         }
-        (rows, lead)
+        let wide = MEASURE.min(canvas.width() - 2 * sizes.corner);
+        let rows = rows.into_iter().flat_map(|row| wrapped(canvas, row, wide));
+        (rows.collect(), lead)
     }
 
     fn below(&self, canvas: &Canvas<'_>) -> Vec<Row> {
@@ -840,7 +860,7 @@ impl Screen {
             .notes
             .lines
             .iter()
-            .map(|note| row(note.clone(), LEADING))
+            .flat_map(|note| wrapped(canvas, row(note.clone(), LEADING), wide))
             .collect();
         let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather, &self.battery]
             .into_iter()
@@ -881,18 +901,27 @@ impl Screen {
 
     fn page(&self, canvas: &Canvas<'_>) -> Page {
         let sizes = self.sizes;
+        let wide = canvas.width() - 2 * sizes.corner;
         let (_, line) = canvas.measure(Face::Body, sizes.body, "M");
         let (_, label) = canvas.measure(Face::Display, sizes.label, "M");
+        let lines = |text: &str| {
+            let words: Vec<&str> = text.split(' ').collect();
+            flow(canvas, (Face::Body, sizes.body), &words, " ", wide)
+        };
         let high = |rows: &[Row]| -> i32 {
             rows.iter()
                 .map(|row| row.above + canvas.measure(row.face, row.size, &row.text).1)
                 .sum()
         };
-        let (rows, lead) = self.rows();
+        let count = |lines: &[String]| i32::try_from(lines.len()).unwrap_or(0) * line;
+        let (rows, lead) = self.rows(canvas);
         let below = self.below(canvas);
-        let told = i32::try_from(self.told.len()).unwrap_or(0) * line;
-        let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + line;
-        let more = told + sizes.gap + label;
+        let (said, loud) = self.status().unwrap_or_default();
+        let said = lines(&said);
+        let told: Vec<String> = self.told.iter().flat_map(|told| lines(told)).collect();
+        let kept = count(&lines(&self.prompt()));
+        let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
+        let more = (count(&said) - kept).max(0) + count(&told) + sizes.gap + label;
         let ceiling = self.ceiling(canvas);
         let floor = canvas.height() - sizes.margin - high(&below) - more;
         let above = rows
@@ -903,6 +932,10 @@ impl Screen {
         Page {
             rows,
             lead,
+            said,
+            loud,
+            kept,
+            told,
             below,
             top: middle.min(floor - block).max(ceiling),
             over: ceiling + block - floor,
@@ -1066,9 +1099,12 @@ impl Screen {
         }
         y += page.lead;
         y += self.field(canvas, y) + gap;
-        let (said, loud) = self.status().unwrap_or_default();
-        y += self.say(canvas, y, &said, loud);
-        for told in &self.told {
+        let kept = y + page.kept;
+        for said in &page.said {
+            y += self.say(canvas, y, said, page.loud);
+        }
+        y = y.max(kept);
+        for told in &page.told {
             y += self.say(canvas, y, told, false);
         }
         self.labels(canvas, y + gap);
