@@ -25,6 +25,8 @@ Rectangle {
   readonly property int sessionIndex: !userModel.lastUser && solanumSession >= 0 ? solanumSession : Math.max(sessionModel.lastIndex, 0)
   readonly property var layout: keyboard.layouts && keyboard.layouts.length > 1 && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
+  readonly property bool capsLock: keyboard.capsLock || capitals
+  property bool capitals: false
   property bool failed: false
   property string sure: ""
   property date now: new Date()
@@ -32,6 +34,12 @@ Rectangle {
   width: 1920
   height: 1080
   color: root.background
+  Keys.onPressed: event => {
+    if (event.key === Qt.Key_CapsLock && !event.isAutoRepeat)
+      capitals = !capitals;
+    else
+      root.heard(event);
+  }
 
   function size(pixels) {
     return Math.round(pixels * root.textScale);
@@ -79,6 +87,12 @@ Rectangle {
     if (!password.activeFocus)
       return "Enter to press  ·  Left and Right to move  ·  Esc for the password";
     return (typed ? "Shift+Tab for the name  ·  " : users.count > 1 ? "F1 for the next account  ·  " : "") + "Tab for " + words.listed();
+  }
+
+  function heard(event) {
+    const letter = event.text;
+    if (letter.length === 1 && letter.toLowerCase() !== letter.toUpperCase())
+      capitals = (letter === letter.toUpperCase()) !== Boolean(event.modifiers & Qt.ShiftModifier);
   }
 
   function login() {
@@ -402,6 +416,7 @@ Rectangle {
           onActiveFocusChanged: access.open = access.open && !activeFocus
           onTextEdited: root.edited()
           onAccepted: password.forceActiveFocus()
+          Keys.onPressed: event => root.heard(event)
           Keys.onTabPressed: password.forceActiveFocus()
           Component.onCompleted: {
             if (root.typed)
@@ -451,6 +466,7 @@ Rectangle {
           onActiveFocusChanged: access.open = access.open && !activeFocus
           onTextEdited: root.edited()
           onAccepted: root.login()
+          Keys.onPressed: event => root.heard(event)
           Keys.onEscapePressed: {
             text = "";
             root.edited();
@@ -527,7 +543,7 @@ Rectangle {
 
       Display {
         objectName: "caps"
-        visible: keyboard.capsLock
+        visible: root.capsLock
         size: 11
         text: "CAPS LOCK"
         color: root.background
