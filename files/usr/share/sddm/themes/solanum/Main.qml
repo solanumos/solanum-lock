@@ -82,8 +82,10 @@ Rectangle {
   }
 
   function login() {
+    const asked = sure !== "";
     root.edited();
-    sddm.login(root.userName, password.text, root.sessionIndex);
+    if (!asked || password.text)
+      sddm.login(root.userName, password.text, root.sessionIndex);
   }
 
   function press(action) {
