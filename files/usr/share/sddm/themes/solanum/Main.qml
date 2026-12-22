@@ -16,7 +16,7 @@ Rectangle {
   readonly property string fontFamily: config.body || "IBM Plex Sans"
   readonly property string codeFamily: config.code || "JetBrains Mono"
   readonly property string displayFamily: config.display || "Departure Mono"
-  readonly property string timeFormat: config.clock === "12h" ? "h:mm AP" : "HH:mm"
+  readonly property bool half: config.clock === "12h"
   property int userIndex: userModel.lastIndex >= 0 ? userModel.lastIndex : 0
   readonly property var currentUser: users.count > 0 ? users.itemAt(Math.min(userIndex, users.count - 1)) : null
   readonly property bool typed: config.login === "name"
@@ -326,14 +326,26 @@ Rectangle {
       anchors.horizontalCenter: parent.horizontalCenter
       visible: middle.timed || middle.dated
 
-      Display {
-        id: clock
-
-        objectName: "clock"
+      Row {
         anchors.horizontalCenter: parent.horizontalCenter
         visible: middle.timed
-        text: Qt.formatTime(root.now, root.timeFormat)
-        font.pixelSize: middle.clockSize
+        spacing: root.size(11)
+
+        Display {
+          id: clock
+
+          objectName: "clock"
+          text: Qt.formatTime(root.now, root.half ? "h:mm AP" : "HH:mm").split(" ")[0]
+          font.pixelSize: middle.clockSize
+        }
+
+        Display {
+          objectName: "part"
+          anchors.baseline: clock.baseline
+          visible: root.half
+          text: Qt.formatTime(root.now, "AP")
+          color: root.muted
+        }
       }
 
       Display {
