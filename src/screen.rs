@@ -770,8 +770,8 @@ impl Screen {
         }
         if let Some(power) = self.sure {
             let words = match power {
-                Power::Restart => "Press it again to restart. What isn't saved is lost",
-                _ => "Press it again to shut down. What isn't saved is lost",
+                Power::Restart => "Press it again to restart",
+                _ => "Press it again to shut down",
             };
             return Some((words::t(words, &[]), true));
         }
@@ -918,7 +918,10 @@ impl Screen {
         let below = self.below(canvas);
         let (said, loud) = self.status().unwrap_or_default();
         let said = lines(&said);
-        let told: Vec<String> = self.told.iter().flat_map(|told| lines(told)).collect();
+        let lost = self.sure.filter(|_| !self.away);
+        let lost = lost.map(|_| words::t("What isn't saved is lost", &[]));
+        let told = lost.iter().chain(&self.told);
+        let told: Vec<String> = told.flat_map(|told| lines(told)).collect();
         let kept = count(&lines(&self.prompt()));
         let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
         let more = (count(&said) - kept).max(0) + count(&told) + sizes.gap + label;
