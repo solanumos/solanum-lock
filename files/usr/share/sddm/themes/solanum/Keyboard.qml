@@ -61,6 +61,8 @@ Rectangle {
       color: area.pressed || key.lit ? keys.paper : keys.ink
       font.family: keys.family
       font.pixelSize: Math.round(18 * keys.factor)
+      renderType: Text.NativeRendering
+      antialiasing: false
     }
 
     MouseArea {

@@ -171,6 +171,8 @@ Rectangle {
       color: root.foreground
       font.family: root.displayFamily
       font.pixelSize: middle.clockSize
+      renderType: Text.NativeRendering
+      antialiasing: false
     }
 
     Text {
@@ -183,6 +185,7 @@ Rectangle {
       font.family: root.displayFamily
       font.pixelSize: root.pixel(22)
       renderType: Text.NativeRendering
+      antialiasing: false
     }
 
     Column {
@@ -211,6 +214,7 @@ Rectangle {
         font.family: root.displayFamily
         font.pixelSize: root.pixel(22)
         renderType: Text.NativeRendering
+        antialiasing: false
 
         Text {
           anchors.left: parent.right
@@ -221,6 +225,7 @@ Rectangle {
           color: root.muted
           font.family: root.fontFamily
           font.pixelSize: root.size(16)
+          renderType: Text.NativeRendering
         }
 
         MouseArea {
@@ -368,6 +373,7 @@ Rectangle {
           font.family: root.displayFamily
           font.pixelSize: root.pixel(11)
           renderType: Text.NativeRendering
+          antialiasing: false
         }
 
         Rectangle {
@@ -385,6 +391,7 @@ Rectangle {
             font.family: root.displayFamily
             font.pixelSize: root.pixel(11)
             renderType: Text.NativeRendering
+            antialiasing: false
           }
         }
       }
@@ -405,6 +412,7 @@ Rectangle {
     color: root.muted
     font.family: root.fontFamily
     font.pixelSize: root.size(14)
+    renderType: Text.NativeRendering
   }
 
   Row {
@@ -475,6 +483,7 @@ Rectangle {
           font.family: root.displayFamily
           font.pixelSize: root.pixel(11)
           renderType: Text.NativeRendering
+          antialiasing: false
         }
 
         MouseArea {
@@ -587,6 +596,7 @@ Rectangle {
               color: choice.on ? root.background : root.foreground
               font.family: root.fontFamily
               font.pixelSize: root.size(16)
+              renderType: Text.NativeRendering
             }
 
             Text {
@@ -597,6 +607,7 @@ Rectangle {
               color: choice.on ? root.background : root.foreground
               font.family: root.fontFamily
               font.pixelSize: root.size(14)
+              renderType: Text.NativeRendering
             }
 
             MouseArea {
@@ -615,6 +626,7 @@ Rectangle {
           color: root.muted
           font.family: root.fontFamily
           font.pixelSize: root.size(14)
+          renderType: Text.NativeRendering
         }
       }
     }
@@ -663,6 +675,7 @@ Rectangle {
         font.family: root.displayFamily
         font.pixelSize: root.pixel(11)
         renderType: Text.NativeRendering
+        antialiasing: false
       }
 
       MouseArea {
