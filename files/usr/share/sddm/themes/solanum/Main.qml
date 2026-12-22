@@ -26,6 +26,7 @@ Rectangle {
   readonly property var layout: keyboard.layouts && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   property bool failed: false
+  property string sure: ""
   property date now: new Date()
 
   width: 1920
@@ -69,11 +70,22 @@ Rectangle {
     sddm.login(root.userName, password.text, root.sessionIndex);
   }
 
+  function press(action) {
+    if (action !== "suspend" && sure !== action) {
+      sure = action;
+      return;
+    }
+    sure = "";
+    sddm[action]();
+  }
+
   function edited() {
     failed = false;
+    sure = "";
   }
 
   function back() {
+    sure = "";
     (typed && !typedName.text ? typedName : password).forceActiveFocus();
   }
 
@@ -129,7 +141,10 @@ Rectangle {
     width: letters.width + 2 * root.size(8)
     height: Math.max(root.size(28), letters.height)
     color: held ? root.foreground : near ? root.shade : "transparent"
-    onActiveFocusChanged: access.open = access.open && !(activeFocus && word !== button)
+    onActiveFocusChanged: {
+      root.sure = "";
+      access.open = access.open && !(activeFocus && word !== button);
+    }
     Keys.onLeftPressed: words.step(word, -1)
     Keys.onRightPressed: words.step(word, 1)
     Keys.onTabPressed: words.step(word, 1) || root.back()
@@ -270,7 +285,8 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     y: {
       const edges = keys.visible ? ceiling + floor : parent.height;
-      return Math.floor(Math.max(ceiling, Math.min((edges - height - air) / 2, floor - height)));
+      const lowest = floor - height - (lost.visible ? lost.height : 0);
+      return Math.floor(Math.max(ceiling, Math.min((edges - height - air) / 2, lowest)));
     }
     spacing: Math.max(root.size(33), Math.min(root.size(66), spare - (timed ? clock.height : 0)))
 
@@ -440,41 +456,60 @@ Rectangle {
       }
 
       Body {
+        readonly property bool loud: root.failed || root.sure !== ""
+
         objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(implicitWidth, root.width - 2 * root.size(28))
-        text: root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
-        color: root.failed ? root.background : root.muted
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        color: loud ? root.background : root.muted
 
         Plate {
-          visible: root.failed
+          visible: parent.loud
         }
       }
     }
   }
 
-  Row {
+  Column {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.top: middle.bottom
-    anchors.topMargin: root.size(11)
-    spacing: root.size(22)
 
-    Display {
-      objectName: "layout"
-      visible: text !== ""
-      size: 11
-      text: root.layoutName.toUpperCase()
-      color: root.muted
+    Body {
+      id: lost
+
+      objectName: "lost"
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: root.sure !== ""
+      text: "What isn't saved is lost"
     }
 
-    Display {
-      objectName: "caps"
-      visible: keyboard.capsLock
-      size: 11
-      text: "CAPS LOCK"
-      color: root.background
+    Item {
+      width: 1
+      height: root.size(11)
+    }
 
-      Plate {}
+    Row {
+      anchors.horizontalCenter: parent.horizontalCenter
+      spacing: root.size(22)
+
+      Display {
+        objectName: "layout"
+        visible: text !== ""
+        size: 11
+        text: root.layoutName.toUpperCase()
+        color: root.muted
+      }
+
+      Display {
+        objectName: "caps"
+        visible: keyboard.capsLock
+        size: 11
+        text: "CAPS LOCK"
+        color: root.background
+
+        Plate {}
+      }
     }
   }
 
@@ -555,19 +590,19 @@ Rectangle {
     Word {
       label: "Sleep"
       visible: sddm.canSuspend
-      onHit: sddm.suspend()
+      onHit: root.press("suspend")
     }
 
     Word {
       label: "Restart"
       visible: sddm.canReboot
-      onHit: sddm.reboot()
+      onHit: root.press("reboot")
     }
 
     Word {
       label: "Shut down"
       visible: sddm.canPowerOff
-      onHit: sddm.powerOff()
+      onHit: root.press("powerOff")
     }
   }
 
