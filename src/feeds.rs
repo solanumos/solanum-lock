@@ -273,15 +273,16 @@ fn keyboard() -> Option<String> {
     let size = u32::from_ne_bytes(*rest.first_chunk::<4>()?);
     let inputs: Vec<serde_json::Value> =
         serde_json::from_reader(sway.take(u64::from(size))).ok()?;
-    inputs
-        .iter()
-        .filter(|input| input["type"] == "keyboard")
-        .find_map(|input| {
-            input["xkb_active_layout_name"]
-                .as_str()
-                .map(|name| text::line(name, LINE))
-                .filter(|name| !name.is_empty())
-        })
+    let several = |input: &&serde_json::Value| {
+        let layouts = input["xkb_layout_names"].as_array();
+        input["type"] == "keyboard" && layouts.is_some_and(|layouts| layouts.len() > 1)
+    };
+    inputs.iter().filter(several).find_map(|input| {
+        input["xkb_active_layout_name"]
+            .as_str()
+            .map(|name| text::line(name, LINE))
+            .filter(|name| !name.is_empty())
+    })
 }
 
 pub fn screens_on() {
