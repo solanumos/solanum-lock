@@ -283,12 +283,16 @@ struct Sizes {
 impl Sizes {
     fn at(fit: f64) -> Sizes {
         let size = |base: u32| ((f64::from(base) * fit).round() as u32).max(1);
+        let pixel = |base: u32| {
+            let steps = (f64::from(base) * fit / f64::from(LABEL)).round() as u32;
+            steps.max(1) * LABEL
+        };
         let length = |base: i32| ((f64::from(base) * fit).round() as i32).max(1);
         Sizes {
-            large: size(LARGE),
-            small: size(SMALL),
-            heading: size(HEADING),
-            label: size(LABEL),
+            large: pixel(LARGE),
+            small: pixel(SMALL),
+            heading: pixel(HEADING),
+            label: pixel(LABEL),
             body: size(BODY),
             gap: length(GAP),
             margin: length(MARGIN),
