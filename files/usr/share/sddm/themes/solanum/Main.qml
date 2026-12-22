@@ -25,7 +25,6 @@ Rectangle {
   readonly property var layout: keyboard.layouts && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   property bool failed: false
-  property int tries: 0
   property date now: new Date()
 
   width: 1920
@@ -34,6 +33,10 @@ Rectangle {
 
   function size(pixels) {
     return Math.round(pixels * root.textScale);
+  }
+
+  function pixel(pixels) {
+    return Math.max(1, Math.round(pixels * root.textScale / 11)) * 11;
   }
 
   function hint() {
@@ -45,7 +48,7 @@ Rectangle {
       return "Enter or Tab for the password";
     if (!password.activeFocus)
       return "Enter to press · Left and Right to move · Tab to go back";
-    return "Enter to log in" + (typed ? " · Shift+Tab for the name" : users.count > 1 ? " · F1 for the next account" : "") + " · Tab for accessibility, sleep, restart or shut down";
+    return (typed ? "Shift+Tab for the name · " : users.count > 1 ? "F1 for the next account · " : "") + "Tab for accessibility, sleep, restart or shut down";
   }
 
   function login() {
@@ -58,7 +61,6 @@ Rectangle {
       return;
     userIndex = (Math.min(userIndex, users.count - 1) + 1) % users.count;
     failed = false;
-    tries = 0;
     password.text = "";
     password.forceActiveFocus();
   }
@@ -96,7 +98,6 @@ Rectangle {
 
     function onLoginFailed() {
       root.failed = true;
-      root.tries += 1;
       password.text = "";
       password.forceActiveFocus();
     }
@@ -152,15 +153,15 @@ Rectangle {
   Column {
     id: middle
 
-    readonly property real floor: power.y - root.size(8)
-    readonly property real room: floor - root.size(16) - date.height - rest.height - 3 * spacing
-    readonly property real gap: Math.max(0, Math.min(root.size(56), room - root.size(132) * 1.4))
-    readonly property int clockSize: Math.max(11, Math.min(root.size(132), Math.floor((room - gap) / 1.4 / 11) * 11))
+    readonly property real ceiling: power.y + power.height + root.size(22)
+    readonly property real floor: hintLine.y - root.size(11)
+    readonly property real room: floor - ceiling - date.height - rest.height - 2 * spacing
+    readonly property int clockSize: Math.max(11, Math.min(root.pixel(88), Math.floor(room / 1.4 / 11) * 11))
 
     objectName: "middle"
     anchors.horizontalCenter: parent.horizontalCenter
-    y: keys.visible ? Math.max(root.size(16), keys.y - height - root.size(24)) : Math.max(root.size(16), Math.min((parent.height - height) / 2 - root.size(40), floor - height))
-    spacing: root.size(14)
+    y: keys.visible ? Math.max(ceiling, keys.y - height - root.size(22)) : Math.max(ceiling, Math.min((parent.height - height) / 2, floor - height))
+    spacing: root.size(11)
 
     Text {
       objectName: "clock"
@@ -177,63 +178,18 @@ Rectangle {
 
       anchors.horizontalCenter: parent.horizontalCenter
       visible: !keys.visible
-      text: Qt.formatDate(root.now, "dddd, d MMMM")
-      color: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: root.size(26)
-    }
-
-    Item {
-      width: 1
-      height: middle.gap
-      visible: !keys.visible && middle.gap > 0
+      text: Qt.formatDate(root.now, "dddd d MMMM")
+      color: root.muted
+      font.family: root.displayFamily
+      font.pixelSize: root.pixel(22)
+      renderType: Text.NativeRendering
     }
 
     Column {
       id: rest
 
       anchors.horizontalCenter: parent.horizontalCenter
-      spacing: root.size(14)
-
-      Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        visible: root.typed
-        width: root.size(320)
-        height: root.size(44)
-        color: root.panel
-        border.color: typedName.activeFocus ? root.foreground : root.line
-        border.width: 2
-
-        TextField {
-          id: typedName
-
-          objectName: "name"
-          anchors.fill: parent
-          anchors.margins: 2
-          horizontalAlignment: TextInput.AlignHCenter
-          inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-          color: root.foreground
-          font.family: root.codeFamily
-          font.pixelSize: root.size(18)
-          background: Item {}
-          onTextEdited: root.failed = false
-          onAccepted: password.forceActiveFocus()
-          Keys.onTabPressed: password.forceActiveFocus()
-          Component.onCompleted: {
-            if (root.typed)
-              forceActiveFocus();
-          }
-        }
-
-        Text {
-          anchors.centerIn: parent
-          visible: typedName.text === ""
-          text: "Name"
-          color: root.muted
-          font.family: root.codeFamily
-          font.pixelSize: root.size(18)
-        }
-      }
+      spacing: root.size(11)
 
       Image {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -252,12 +208,13 @@ Rectangle {
         visible: !root.typed
         text: root.currentUser ? root.currentUser.shown : root.userName
         color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(18)
+        font.family: root.displayFamily
+        font.pixelSize: root.pixel(22)
+        renderType: Text.NativeRendering
 
         Text {
           anchors.left: parent.right
-          anchors.leftMargin: 16
+          anchors.leftMargin: root.size(22)
           anchors.baseline: parent.baseline
           visible: users.count > 1
           text: Math.min(root.userIndex, users.count - 1) + 1 + " of " + users.count
@@ -274,12 +231,66 @@ Rectangle {
         }
       }
 
+      Item {
+        width: 1
+        height: root.size(11)
+        visible: !keys.visible
+      }
+
       Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
-        width: root.size(320)
-        height: root.size(56)
-        color: root.failed ? root.foreground : root.panel
-        border.color: root.failed || password.activeFocus ? root.foreground : root.line
+        visible: root.typed
+        width: root.size(352)
+        height: root.size(50)
+        color: root.background
+        border.color: typedName.activeFocus ? root.foreground : root.line
+        border.width: 2
+
+        TextField {
+          id: typedName
+
+          objectName: "name"
+          anchors.fill: parent
+          anchors.leftMargin: root.size(11)
+          anchors.rightMargin: root.size(11)
+          verticalAlignment: TextInput.AlignVCenter
+          inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+          color: root.foreground
+          font.family: root.codeFamily
+          font.pixelSize: root.size(16)
+          renderType: TextInput.NativeRendering
+          padding: 0
+          background: Item {}
+          onTextEdited: root.failed = false
+          onAccepted: password.forceActiveFocus()
+          Keys.onTabPressed: password.forceActiveFocus()
+          Component.onCompleted: {
+            if (root.typed)
+              forceActiveFocus();
+          }
+        }
+
+        Text {
+          anchors.left: parent.left
+          anchors.leftMargin: root.size(11)
+          anchors.verticalCenter: parent.verticalCenter
+          visible: typedName.text === ""
+          text: "Name"
+          color: root.muted
+          font.family: root.codeFamily
+          font.pixelSize: root.size(16)
+          renderType: Text.NativeRendering
+        }
+      }
+
+      Rectangle {
+        id: field
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.size(352)
+        height: root.size(50)
+        color: root.background
+        border.color: password.activeFocus ? root.foreground : root.line
         border.width: 2
 
         TextField {
@@ -287,16 +298,17 @@ Rectangle {
 
           objectName: "password"
           anchors.fill: parent
-          anchors.margins: 2
           focus: true
           echoMode: TextInput.Password
-          passwordCharacter: "•"
-          horizontalAlignment: TextInput.AlignHCenter
-          cursorVisible: activeFocus && text !== ""
-          color: root.failed ? root.background : root.foreground
+          cursorVisible: false
+          color: "transparent"
+          selectionColor: "transparent"
+          selectedTextColor: "transparent"
           font.family: root.codeFamily
-          font.pixelSize: root.size(20)
+          font.pixelSize: root.size(16)
+          renderType: TextInput.NativeRendering
           background: Item {}
+          cursorDelegate: Item {}
           onTextEdited: root.failed = false
           onAccepted: root.login()
           Keys.onEscapePressed: text = ""
@@ -304,33 +316,77 @@ Rectangle {
           Keys.onBacktabPressed: root.typed ? typedName.forceActiveFocus() : power.step(actions.count, -1)
         }
 
-        Text {
-          anchors.centerIn: parent
-          visible: password.text === ""
-          text: "Password"
-          color: root.failed ? root.background : root.muted
-          font.family: root.codeFamily
-          font.pixelSize: root.size(20)
+        Row {
+          objectName: "dots"
+          anchors.left: parent.left
+          anchors.leftMargin: root.size(11)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: root.size(8)
+
+          Repeater {
+            model: Math.min(password.length, Math.floor((field.width - root.size(22)) / root.size(16)))
+
+            Rectangle {
+              width: root.size(8)
+              height: root.size(8)
+              color: root.foreground
+            }
+          }
         }
       }
 
-      Text {
+      Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
-        text: root.layoutName ? "Keyboard: " + root.layoutName : " "
-        color: root.muted
-        font.family: root.fontFamily
-        font.pixelSize: root.size(16)
+        width: said.width + root.size(11)
+        height: said.height
+        color: root.failed ? root.foreground : "transparent"
+
+        Text {
+          id: said
+
+          objectName: "said"
+          anchors.centerIn: parent
+          width: Math.min(implicitWidth, root.size(352))
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.WordWrap
+          text: root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+          color: root.failed ? root.background : root.muted
+          font.family: root.fontFamily
+          font.pixelSize: root.size(16)
+          renderType: Text.NativeRendering
+        }
       }
 
-      Text {
+      Row {
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(implicitWidth, root.size(320))
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        text: [root.failed ? "Wrong password · try " + root.tries : "", keyboard.capsLock ? "Caps Lock is on" : ""].filter(Boolean).join(" · ") || " "
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(16)
+        spacing: root.size(22)
+
+        Text {
+          objectName: "layout"
+          text: root.layoutName.toUpperCase() || " "
+          color: root.muted
+          font.family: root.displayFamily
+          font.pixelSize: root.pixel(11)
+          renderType: Text.NativeRendering
+        }
+
+        Rectangle {
+          visible: keyboard.capsLock
+          width: caps.width + root.size(11)
+          height: caps.height
+          color: root.foreground
+
+          Text {
+            id: caps
+
+            anchors.centerIn: parent
+            text: "CAPS LOCK"
+            color: root.background
+            font.family: root.displayFamily
+            font.pixelSize: root.pixel(11)
+            renderType: Text.NativeRendering
+          }
+        }
       }
     }
   }
@@ -355,10 +411,10 @@ Rectangle {
     id: power
 
     anchors.right: parent.right
-    anchors.bottom: hintLine.top
-    anchors.rightMargin: 32
-    anchors.bottomMargin: 8
-    spacing: 8
+    anchors.top: parent.top
+    anchors.rightMargin: root.size(26)
+    anchors.topMargin: root.size(22)
+    spacing: root.size(15)
 
     function step(from, delta) {
       for (let at = from + delta; at >= 0 && at < actions.count; at += delta) {
@@ -428,8 +484,8 @@ Rectangle {
 
     objectName: "keys"
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.bottom: power.top
-    anchors.bottomMargin: root.size(8)
+    anchors.bottom: hintLine.top
+    anchors.bottomMargin: button.height + root.size(22)
     visible: chosen.keyboard
     target: password
     ink: root.foreground
@@ -491,7 +547,7 @@ Rectangle {
             objectName: modelData[0]
             width: Math.min(root.size(260), (root.width - root.size(320)) / 2 - 48)
             height: root.size(44)
-            color: on ? root.foreground : root.panel
+            color: on ? root.foreground : root.background
             border.color: root.foreground
             border.width: activeFocus ? 2 : 0
             Keys.onUpPressed: access.show(index - 1)
