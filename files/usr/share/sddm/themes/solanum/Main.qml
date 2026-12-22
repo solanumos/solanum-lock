@@ -39,6 +39,10 @@ Rectangle {
     return Math.max(1, Math.round(pixels * root.textScale / 11)) * 11;
   }
 
+  function edge(held) {
+    return held && root.contrast ? 4 : 2;
+  }
+
   function hint() {
     if (access.focused)
       return "Enter to turn it on or off · Up and Down to move · Esc to close";
@@ -249,7 +253,7 @@ Rectangle {
         height: root.size(50)
         color: root.background
         border.color: typedName.activeFocus ? root.foreground : root.line
-        border.width: 2
+        border.width: root.edge(typedName.activeFocus)
 
         TextField {
           id: typedName
@@ -296,7 +300,7 @@ Rectangle {
         height: root.size(50)
         color: root.background
         border.color: password.activeFocus ? root.foreground : root.line
-        border.width: 2
+        border.width: root.edge(password.activeFocus)
 
         TextField {
           id: password
