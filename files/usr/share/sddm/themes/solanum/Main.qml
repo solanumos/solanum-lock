@@ -53,6 +53,22 @@ Rectangle {
     return held && root.contrast ? 4 : 2;
   }
 
+  function folded(name) {
+    const room = Math.min(root.size(528), root.width - 2 * root.size(28));
+    let least = name.length;
+    let best = name;
+    if (least <= room / root.pixel(22) * 11 / 7)
+      return name;
+    for (let at = name.indexOf(" "); at >= 0; at = name.indexOf(" ", at + 1)) {
+      const longest = Math.max(at, name.length - at - 1);
+      if (longest <= least) {
+        least = longest;
+        best = name.slice(0, at) + "\n" + name.slice(at + 1);
+      }
+    }
+    return best;
+  }
+
   function hint() {
     if (access.activeFocus)
       return "Enter to turn it on or off  ·  Up and Down to move  ·  Esc to close";
@@ -333,8 +349,13 @@ Rectangle {
 
       Display {
         anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, root.width - 2 * root.size(28))
         visible: !root.typed
-        text: root.currentUser ? root.currentUser.shown : root.userName
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+        text: root.folded(root.currentUser ? root.currentUser.shown : root.userName)
 
         Body {
           anchors.left: parent.right
