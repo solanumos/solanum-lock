@@ -683,7 +683,7 @@ impl Screen {
                 face: Face::Display,
                 size: sizes.heading,
                 text: self.time.date.clone(),
-                colour: self.colours.fg,
+                colour: self.colours.muted,
             });
         }
         if self.settings.name && !self.name.is_empty() {
