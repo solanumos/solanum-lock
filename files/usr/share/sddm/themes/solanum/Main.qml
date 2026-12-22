@@ -69,6 +69,36 @@ Rectangle {
     password.forceActiveFocus();
   }
 
+  component Display: Text {
+    property int size: 22
+
+    color: root.foreground
+    font.family: root.displayFamily
+    font.pixelSize: root.pixel(size)
+    font.hintingPreference: Font.PreferFullHinting
+    textFormat: Text.PlainText
+    renderType: Text.NativeRendering
+    antialiasing: false
+  }
+
+  component Body: Text {
+    color: root.muted
+    font.family: root.fontFamily
+    font.pixelSize: root.size(16)
+    horizontalAlignment: Text.AlignHCenter
+    textFormat: Text.PlainText
+    wrapMode: Text.WordWrap
+    renderType: Text.NativeRendering
+  }
+
+  component Plate: Rectangle {
+    z: -1
+    anchors.fill: parent
+    anchors.leftMargin: -root.size(8)
+    anchors.rightMargin: -root.size(8)
+    color: root.foreground
+  }
+
   QtObject {
     id: chosen
 
@@ -167,29 +197,21 @@ Rectangle {
     y: keys.visible ? Math.max(ceiling, keys.y - height - root.size(22)) : Math.max(ceiling, Math.min((parent.height - height) / 2, floor - height))
     spacing: root.size(11)
 
-    Text {
+    Display {
       objectName: "clock"
       anchors.horizontalCenter: parent.horizontalCenter
       visible: !keys.visible && middle.room >= 44
       text: Qt.formatTime(root.now, root.timeFormat)
-      color: root.foreground
-      font.family: root.displayFamily
       font.pixelSize: middle.clockSize
-      renderType: Text.NativeRendering
-      antialiasing: false
     }
 
-    Text {
+    Display {
       id: date
 
       anchors.horizontalCenter: parent.horizontalCenter
       visible: !keys.visible
       text: Qt.formatDate(root.now, "dddd d MMMM")
       color: root.muted
-      font.family: root.displayFamily
-      font.pixelSize: root.pixel(22)
-      renderType: Text.NativeRendering
-      antialiasing: false
     }
 
     Column {
@@ -210,26 +232,17 @@ Rectangle {
         sourceSize.height: height * 2
       }
 
-      Text {
+      Display {
         anchors.horizontalCenter: parent.horizontalCenter
         visible: !root.typed
         text: root.currentUser ? root.currentUser.shown : root.userName
-        color: root.foreground
-        font.family: root.displayFamily
-        font.pixelSize: root.pixel(22)
-        renderType: Text.NativeRendering
-        antialiasing: false
 
-        Text {
+        Body {
           anchors.left: parent.right
           anchors.leftMargin: root.size(22)
           anchors.baseline: parent.baseline
           visible: users.count > 1
           text: Math.min(root.userIndex, users.count - 1) + 1 + " of " + users.count
-          color: root.muted
-          font.family: root.fontFamily
-          font.pixelSize: root.size(16)
-          renderType: Text.NativeRendering
         }
 
         MouseArea {
@@ -344,25 +357,15 @@ Rectangle {
         }
       }
 
-      Rectangle {
+      Body {
+        objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
-        width: said.width + root.size(11)
-        height: said.height
-        color: root.failed ? root.foreground : "transparent"
+        width: Math.min(implicitWidth, root.size(352))
+        text: root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        color: root.failed ? root.background : root.muted
 
-        Text {
-          id: said
-
-          objectName: "said"
-          anchors.centerIn: parent
-          width: Math.min(implicitWidth, root.size(352))
-          horizontalAlignment: Text.AlignHCenter
-          wrapMode: Text.WordWrap
-          text: root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
-          color: root.failed ? root.background : root.muted
-          font.family: root.fontFamily
-          font.pixelSize: root.size(16)
-          renderType: Text.NativeRendering
+        Plate {
+          visible: root.failed
         }
       }
 
@@ -370,39 +373,27 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: root.size(22)
 
-        Text {
+        Display {
           objectName: "layout"
+          size: 11
           text: root.layoutName.toUpperCase() || " "
           color: root.muted
-          font.family: root.displayFamily
-          font.pixelSize: root.pixel(11)
-          renderType: Text.NativeRendering
-          antialiasing: false
         }
 
-        Rectangle {
+        Display {
+          objectName: "caps"
           visible: keyboard.capsLock
-          width: caps.width + root.size(11)
-          height: caps.height
-          color: root.foreground
+          size: 11
+          text: "CAPS LOCK"
+          color: root.background
 
-          Text {
-            id: caps
-
-            anchors.centerIn: parent
-            text: "CAPS LOCK"
-            color: root.background
-            font.family: root.displayFamily
-            font.pixelSize: root.pixel(11)
-            renderType: Text.NativeRendering
-            antialiasing: false
-          }
+          Plate {}
         }
       }
     }
   }
 
-  Text {
+  Body {
     id: hintLine
 
     objectName: "hint"
@@ -410,13 +401,8 @@ Rectangle {
     anchors.bottom: parent.bottom
     anchors.bottomMargin: 16
     width: Math.min(implicitWidth, parent.width - 64)
-    horizontalAlignment: Text.AlignHCenter
-    wrapMode: Text.WordWrap
     text: root.hint()
-    color: root.muted
-    font.family: root.fontFamily
     font.pixelSize: root.size(14)
-    renderType: Text.NativeRendering
   }
 
   Row {
@@ -478,16 +464,13 @@ Rectangle {
           color: root.foreground
         }
 
-        Text {
+        Display {
           id: word
 
           anchors.centerIn: parent
+          size: 11
           text: action.modelData[2].toUpperCase()
           color: action.lit ? root.background : root.foreground
-          font.family: root.displayFamily
-          font.pixelSize: root.pixel(11)
-          renderType: Text.NativeRendering
-          antialiasing: false
         }
 
         MouseArea {
@@ -592,26 +575,21 @@ Rectangle {
               memory.item.sync();
             }
 
-            Text {
+            Body {
               anchors.left: parent.left
               anchors.leftMargin: 16
               anchors.verticalCenter: parent.verticalCenter
               text: choice.modelData[1]
               color: choice.on ? root.background : root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: root.size(16)
-              renderType: Text.NativeRendering
             }
 
-            Text {
+            Body {
               anchors.right: parent.right
               anchors.rightMargin: 16
               anchors.verticalCenter: parent.verticalCenter
               text: choice.on ? "On" : "Off"
               color: choice.on ? root.background : root.foreground
-              font.family: root.fontFamily
               font.pixelSize: root.size(14)
-              renderType: Text.NativeRendering
             }
 
             MouseArea {
@@ -623,14 +601,11 @@ Rectangle {
           }
         }
 
-        Text {
+        Body {
           objectName: "notKept"
           visible: !memory.item
           text: "Only until you log in"
-          color: root.muted
-          font.family: root.fontFamily
           font.pixelSize: root.size(14)
-          renderType: Text.NativeRendering
         }
       }
     }
@@ -670,16 +645,13 @@ Rectangle {
         color: root.foreground
       }
 
-      Text {
+      Display {
         id: label
 
         anchors.centerIn: parent
+        size: 11
         text: "ACCESSIBILITY"
         color: button.lit ? root.background : root.foreground
-        font.family: root.displayFamily
-        font.pixelSize: root.pixel(11)
-        renderType: Text.NativeRendering
-        antialiasing: false
       }
 
       MouseArea {
