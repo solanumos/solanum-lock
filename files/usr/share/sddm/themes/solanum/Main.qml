@@ -566,7 +566,7 @@ Rectangle {
     factor: Math.max(0.5, Math.min(root.textScale, (foot - taken) / wholeHeight, (root.width - 2 * root.size(8)) / wholeWidth))
     onTyped: {
       root.edited();
-      root.back();
+      password.forceActiveFocus();
     }
     onEntered: root.login()
   }
