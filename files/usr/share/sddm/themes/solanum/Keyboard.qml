@@ -16,6 +16,8 @@ Rectangle {
   readonly property var marks: ["1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\",.<>/?\\|"]
   readonly property int unit: Math.round(48 * factor)
   readonly property int gap: Math.round(6 * factor)
+  readonly property int wholeWidth: 12 * 48 + 13 * 6
+  readonly property int wholeHeight: 5 * 48 + 6 * 6
 
   signal typed
   signal entered
