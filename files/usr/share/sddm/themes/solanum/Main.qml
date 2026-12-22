@@ -84,7 +84,7 @@ Rectangle {
       return "Enter for larger text, high contrast or a keyboard  ·  Esc for the password";
     if (typedName.activeFocus)
       return "Enter or Tab for the password";
-    if (!password.activeFocus)
+    if (words.shown().some(word => word.activeFocus))
       return "Enter to press  ·  Left and Right to move  ·  Esc for the password";
     return (typed ? "Shift+Tab for the name  ·  " : users.count > 1 ? "F1 for the next account  ·  " : "") + "Tab for " + words.listed();
   }
