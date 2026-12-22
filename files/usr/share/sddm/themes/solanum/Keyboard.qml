@@ -45,6 +45,7 @@ Rectangle {
     id: key
 
     property string label
+    property int size: 22
     property real span: 1
     property bool lit: false
 
@@ -60,7 +61,8 @@ Rectangle {
       text: key.label
       color: area.pressed || key.lit ? keys.paper : keys.ink
       font.family: keys.family
-      font.pixelSize: Math.round(18 * keys.factor)
+      font.pixelSize: Math.max(1, Math.round(key.size * keys.factor / 11)) * 11
+      font.hintingPreference: Font.PreferFullHinting
       renderType: Text.NativeRendering
       antialiasing: false
     }
@@ -107,7 +109,8 @@ Rectangle {
       spacing: keys.gap
 
       Key {
-        label: "Shift"
+        label: "SHIFT"
+        size: 11
         span: 2
         lit: keys.shifted
         visible: !keys.signs
@@ -116,24 +119,28 @@ Rectangle {
 
       Key {
         label: keys.signs ? "abc" : "?123"
+        size: 11
         span: 2
         onHit: keys.signs = !keys.signs
       }
 
       Key {
-        label: "Space"
+        label: "SPACE"
+        size: 11
         span: 4
         onHit: keys.type(" ")
       }
 
       Key {
-        label: "Delete"
+        label: "DELETE"
+        size: 11
         span: 2
         onHit: keys.erase()
       }
 
       Key {
-        label: "Enter"
+        label: "ENTER"
+        size: 11
         span: 2
         onHit: keys.enter()
       }
