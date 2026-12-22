@@ -339,6 +339,7 @@ pub struct Screen {
     buttons: HashMap<Place, Vec<(Rect, Power)>>,
     pressed: Option<(Place, Power)>,
     chosen: Option<usize>,
+    sure: Option<Power>,
 }
 
 fn label(power: Power) -> String {
@@ -400,6 +401,7 @@ impl Screen {
             buttons: HashMap::new(),
             pressed: None,
             chosen: None,
+            sure: None,
         })
     }
 
@@ -511,6 +513,9 @@ impl Screen {
     fn key(&mut self, key: &Key) -> Act {
         self.caps = key.modifiers.caps_lock;
         let sym = key.sym;
+        if sym.is_modifier_key() || (key.repeat && self.chosen.is_some()) {
+            return Act::REDRAW;
+        }
         if let Some(act) = self.choose(sym) {
             return act;
         }
@@ -553,6 +558,10 @@ impl Screen {
     }
 
     fn choose(&mut self, sym: Keysym) -> Option<Act> {
+        let asked = self.sure.take();
+        if self.chosen.is_none() && !self.secret.is_empty() {
+            return None;
+        }
         let last = self.powers.len().checked_sub(1)?;
         let chosen = self.chosen.map(|at| at.min(last));
         let next = match (sym, chosen) {
@@ -564,8 +573,8 @@ impl Screen {
             (Keysym::Right, Some(at)) => Some((at + 1).min(last)),
             (Keysym::Escape, Some(_)) => None,
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter | Keysym::space, Some(at)) => {
-                self.ask(self.powers[at]);
-                None
+                self.sure = asked;
+                (!self.ask(self.powers[at])).then_some(at)
             }
             _ => {
                 self.chosen = None;
@@ -576,9 +585,14 @@ impl Screen {
         Some(Act::REDRAW)
     }
 
-    fn ask(&self, power: Power) {
+    fn ask(&mut self, power: Power) -> bool {
+        if power != Power::Suspend && self.sure.replace(power) != Some(power) {
+            return false;
+        }
+        self.sure = None;
         log::info(format_args!("asking logind to {power:?}"));
         feeds::power(power);
+        true
     }
 
     fn button(&self, place: &Place, x: f64, y: f64) -> Option<Power> {
@@ -592,7 +606,8 @@ impl Screen {
 
     fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
         self.pressed = self.button(place, x, y).map(|power| (place.clone(), power));
-        if self.pressed.is_some() {
+        let aside = self.pressed.is_none() && self.sure.take().is_some();
+        if self.pressed.is_some() || aside {
             Act::REDRAW
         } else {
             Act::NONE
@@ -627,6 +642,13 @@ impl Screen {
     fn status(&self) -> Option<(String, bool)> {
         if self.away {
             return Some((words::t("Another window has the keyboard", &[]), true));
+        }
+        if let Some(power) = self.sure {
+            let words = match power {
+                Power::Restart => "Press it again to restart. What isn't saved is lost",
+                _ => "Press it again to shut down. What isn't saved is lost",
+            };
+            return Some((words::t(words, &[]), true));
         }
         if self.pending {
             return Some((words::t("Checking…", &[]), false));
