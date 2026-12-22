@@ -1,7 +1,7 @@
 Package: solanum-lock
 Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
+Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, pkexec, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
 Suggests: fprintd
 Section: x11
 Priority: optional
@@ -14,4 +14,4 @@ Description: the lock screen and the login screen for Solanum
  you saved unlocks it too where fprintd reads one, and swaylock takes over if
  the lock ever ends with the session locked.
  The login screen: SDDM on Wayland with the Solanum theme, which offers
- larger text, high contrast and an on-screen keyboard.
+ larger text, high contrast, a 12-hour clock and an on-screen keyboard.
