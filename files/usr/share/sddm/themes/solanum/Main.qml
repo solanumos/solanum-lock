@@ -438,8 +438,8 @@ Rectangle {
         readonly property bool lit: activeFocus || hover.containsMouse
 
         visible: modelData[0]
-        width: word.implicitWidth + root.size(32)
-        height: word.implicitHeight + root.size(16)
+        width: word.implicitWidth + root.size(22)
+        height: word.implicitHeight + root.size(22)
         color: lit ? root.foreground : root.background
         border.color: root.foreground
         border.width: 2
@@ -456,6 +456,16 @@ Rectangle {
           sddm[modelData[1]]();
         }
 
+        Rectangle {
+          x: 4
+          y: 4
+          z: -1
+          width: parent.width
+          height: parent.height
+          visible: !action.lit
+          color: root.foreground
+        }
+
         Text {
           id: word
 
@@ -463,8 +473,8 @@ Rectangle {
           text: action.modelData[2].toUpperCase()
           color: action.lit ? root.background : root.foreground
           font.family: root.displayFamily
-          font.pixelSize: root.size(11)
-          font.letterSpacing: root.size(11) * 0.08
+          font.pixelSize: root.pixel(11)
+          renderType: Text.NativeRendering
         }
 
         MouseArea {
@@ -615,8 +625,8 @@ Rectangle {
       readonly property bool lit: activeFocus || hovered.containsMouse || access.open
 
       objectName: "access"
-      width: label.implicitWidth + root.size(32)
-      height: label.implicitHeight + root.size(16)
+      width: label.implicitWidth + root.size(22)
+      height: label.implicitHeight + root.size(22)
       color: lit ? root.foreground : root.background
       border.color: root.foreground
       border.width: 2
@@ -634,6 +644,16 @@ Rectangle {
           access.show(0);
       }
 
+      Rectangle {
+        x: 4
+        y: 4
+        z: -1
+        width: parent.width
+        height: parent.height
+        visible: !button.lit
+        color: root.foreground
+      }
+
       Text {
         id: label
 
@@ -641,8 +661,8 @@ Rectangle {
         text: "ACCESSIBILITY"
         color: button.lit ? root.background : root.foreground
         font.family: root.displayFamily
-        font.pixelSize: root.size(11)
-        font.letterSpacing: root.size(11) * 0.08
+        font.pixelSize: root.pixel(11)
+        renderType: Text.NativeRendering
       }
 
       MouseArea {
