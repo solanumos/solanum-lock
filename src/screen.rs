@@ -343,7 +343,7 @@ fn label(power: Power) -> String {
     match power {
         Power::Suspend => words::t("SLEEP", &[]),
         Power::Restart => words::t("RESTART", &[]),
-        _ => words::t("POWER OFF", &[]),
+        _ => words::t("SHUT DOWN", &[]),
     }
 }
 

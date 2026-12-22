@@ -50,8 +50,8 @@ fn wait(watch: &mut Option<Watch>) -> bool {
 fn battery_line(battery: &Battery) -> String {
     let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
     match battery.charge {
-        Charge::Charging => words::t("CHG %d", &[&percent]),
-        _ => words::t("BAT %d", &[&percent]),
+        Charge::Charging => words::t("CHARGING %d%%", &[&percent]),
+        _ => words::t("BAT %d%%", &[&percent]),
     }
 }
 
