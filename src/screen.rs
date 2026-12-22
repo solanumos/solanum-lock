@@ -283,6 +283,7 @@ struct Page {
     said: Vec<String>,
     loud: bool,
     kept: i32,
+    under: i32,
     told: Vec<String>,
     below: Vec<Row>,
     top: i32,
@@ -924,7 +925,8 @@ impl Screen {
         let told: Vec<String> = told.flat_map(|told| lines(told)).collect();
         let kept = count(&lines(&self.prompt()));
         let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
-        let more = (count(&said) - kept).max(0) + count(&told) + sizes.gap + label;
+        let under = if loud && !told.is_empty() { LEADING } else { 0 };
+        let more = (count(&said) - kept).max(0) + under + count(&told) + sizes.gap + label;
         let ceiling = self.ceiling(canvas);
         let floor = canvas.height() - sizes.margin - high(&below) - more;
         let above = rows
@@ -938,6 +940,7 @@ impl Screen {
             said,
             loud,
             kept,
+            under,
             told,
             below,
             top: middle.min(floor - block).max(ceiling),
@@ -1106,7 +1109,7 @@ impl Screen {
         for said in &page.said {
             y += self.say(canvas, y, said, page.loud);
         }
-        y = y.max(kept);
+        y = y.max(kept) + page.under;
         for told in &page.told {
             y += self.say(canvas, y, told, false);
         }

@@ -503,6 +503,7 @@ Rectangle {
 
       objectName: "lost"
       anchors.horizontalCenter: parent.horizontalCenter
+      topPadding: root.size(4)
       visible: root.sure !== ""
       text: "What isn't saved is lost"
     }
