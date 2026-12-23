@@ -89,7 +89,7 @@ Rectangle {
       return "Enter or Tab for the password";
     if (words.shown().some(word => word.activeFocus))
       return "Enter to press  ·  Left and Right to move  ·  Esc for the password";
-    return (typed ? "Shift+Tab for the name  ·  " : users.count > 1 ? "F1 for the next account  ·  " : "") + "Tab for " + words.listed();
+    return typed ? "Shift+Tab for the name" : users.count > 1 ? "F1 for the next account" : "";
   }
 
   function heard(event) {
@@ -656,12 +656,6 @@ Rectangle {
       return Array.from(children).filter(word => word.visible);
     }
 
-    function listed() {
-      const all = shown().map(word => word.label.toLowerCase());
-      const last = all.pop();
-      return all.length ? all.join(", ") + " or " + last : last;
-    }
-
     function step(from, delta) {
       const all = shown();
       const next = all[all.indexOf(from) + delta];
@@ -696,6 +690,26 @@ Rectangle {
       label: "Shut down"
       action: "powerOff"
       visible: sddm.canPowerOff
+    }
+  }
+
+  Rectangle {
+    objectName: "tab"
+    anchors.right: words.left
+    anchors.rightMargin: root.size(4)
+    anchors.verticalCenter: words.verticalCenter
+    width: tab.width + 2 * root.size(4)
+    height: Math.max(root.size(20), tab.height)
+    visible: x >= root.size(4)
+    color: "transparent"
+    border.color: root.muted
+
+    Display {
+      id: tab
+
+      anchors.centerIn: parent
+      size: 11
+      text: "TAB"
     }
   }
 
