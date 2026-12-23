@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "alphabets.js" as Alphabets
 
 Rectangle {
   id: root
@@ -27,6 +28,7 @@ Rectangle {
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   readonly property bool capsLock: keyboard.capsLock || capitals
   property bool capitals: false
+  property string alphabet: ""
   property bool failed: false
   property string sure: ""
   property date now: new Date()
@@ -91,8 +93,12 @@ Rectangle {
 
   function heard(event) {
     const letter = event.text;
-    if (letter.length === 1 && letter.toLowerCase() !== letter.toUpperCase())
+    const named = Alphabets.named(letter);
+    const cased = named !== "Georgian" && letter.toLowerCase() !== letter.toUpperCase();
+    if (letter.length === 1 && cased)
       capitals = (letter === letter.toUpperCase()) !== Boolean(event.modifiers & Qt.ShiftModifier);
+    if (cased || named)
+      alphabet = named;
   }
 
   function strayed(event) {
@@ -570,7 +576,7 @@ Rectangle {
         objectName: "layout"
         visible: text !== ""
         size: 11
-        text: root.layoutName.toUpperCase()
+        text: (root.layoutName || root.alphabet).toUpperCase()
         color: root.muted
       }
 
