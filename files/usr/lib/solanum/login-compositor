@@ -1,13 +1,27 @@
 #!/bin/sh
 set -a
-. /usr/share/solanum/desktop/keyboard.sh
+[ ! -r /usr/share/solanum/desktop/keyboard.sh ] || . /usr/share/solanum/desktop/keyboard.sh
 set +a
 config=$(mktemp -p "${XDG_RUNTIME_DIR:-/tmp}" weston.XXXXXX) || exec weston --shell=kiosk "$@"
-{
-  echo '[keyboard]'
+own=${XDG_CONFIG_HOME:-$HOME/.config}/weston.ini
+[ -r "$own" ] || own=/etc/xdg/weston/weston.ini
+[ -r "$own" ] || own=/dev/null
+KEYS=$(
   [ -z "$XKB_DEFAULT_MODEL" ] || printf 'keymap_model=%s\n' "$XKB_DEFAULT_MODEL"
   [ -z "$XKB_DEFAULT_LAYOUT" ] || printf 'keymap_layout=%s\n' "$XKB_DEFAULT_LAYOUT"
   [ -z "$XKB_DEFAULT_VARIANT" ] || printf 'keymap_variant=%s\n' "$XKB_DEFAULT_VARIANT"
   [ -z "$XKB_DEFAULT_OPTIONS" ] || printf 'keymap_options=%s\n' "$XKB_DEFAULT_OPTIONS"
-} >"$config"
+) awk '
+  function keys() { if (ENVIRON["KEYS"] != "") print ENVIRON["KEYS"] }
+  /^\[/ {
+    if (within) keys()
+    within = /^\[keyboard\]/ && !done
+    if (within) done = 1
+  }
+  { print }
+  END {
+    if (!done) print "[keyboard]"
+    if (within || !done) keys()
+  }
+' "$own" >"$config"
 exec weston --config="$config" --shell=kiosk "$@"
