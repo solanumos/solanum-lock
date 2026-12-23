@@ -139,13 +139,16 @@ fn note_line(note: &Note) -> String {
     let summary = text::plain(&note.summary);
     let body = text::plain(&text::untagged(&note.body));
     let said = match (summary.is_empty(), body.is_empty()) {
-        (false, false) => format!("{summary} · {body}"),
+        (false, false) => {
+            let side = text::side(&summary);
+            format!("{side}{} · {}", text::apart(&summary), text::apart(&body))
+        }
         (false, true) => summary,
         _ => body,
     };
     let app = text::plain(&note.app);
     let said = match (app.is_empty(), said.is_empty()) {
-        (false, false) => format!("{app}: {said}"),
+        (false, false) => format!("{}: {}", text::apart(&app), text::apart(&said)),
         (false, true) => app,
         (true, false) => said,
         (true, true) => words::t("Notification", &[]),

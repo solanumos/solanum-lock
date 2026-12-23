@@ -36,6 +36,23 @@ pub fn line(text: &str, most: usize) -> String {
     cut(&plain(text), most)
 }
 
+pub fn apart(text: &str) -> String {
+    format!("\u{2068}{text}\u{2069}")
+}
+
+pub fn side(text: &str) -> &'static str {
+    match text.chars().find(|letter| letter.is_alphabetic()) {
+        Some(
+            '\u{590}'..='\u{8FF}'
+            | '\u{FB1D}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFC}'
+            | '\u{10800}'..='\u{10FFF}'
+            | '\u{1E800}'..='\u{1EFFF}',
+        ) => "\u{200F}",
+        _ => "\u{200E}",
+    }
+}
+
 pub fn untagged(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

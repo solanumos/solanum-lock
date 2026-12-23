@@ -43,7 +43,7 @@ const LEADING: i32 = 4;
 const FIELD: i32 = 352;
 const MEASURE: i32 = 528;
 const DOT: i32 = 8;
-const JOINT: &str = "  ·  ";
+const JOINT: &str = "\u{2069}  ·  \u{2068}";
 const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
@@ -884,8 +884,10 @@ impl Screen {
             .filter(|part| !part.is_empty())
             .collect();
         if !parts.is_empty() {
+            let side = text::side(&self.prompt());
             let lines = flow(canvas, (Face::Body, sizes.body), &parts, JOINT, wide);
             for (at, line) in lines.into_iter().enumerate() {
+                let line = format!("{side}{}", text::apart(&line));
                 rows.push(row(line, if at == 0 { sizes.gap } else { LEADING }));
             }
         }
