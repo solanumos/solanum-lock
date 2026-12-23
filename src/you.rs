@@ -1,5 +1,11 @@
 use std::ffi::{CStr, CString, c_char};
 
+use solanum_common::run::Limit;
+
+const PATIENCE: u64 = 5;
+const PASSWD: &str = "/usr/bin/passwd";
+const NOTHING: &str = "NP";
+
 struct Account {
     name: CString,
     gecos: CString,
@@ -49,4 +55,9 @@ pub fn called() -> String {
     } else {
         full.to_string()
     }
+}
+
+pub fn bare() -> bool {
+    let asked = Limit::secs(PATIENCE).english().capture(PASSWD, &["-S"]);
+    asked.is_ok_and(|said| said.ok() && said.text().split(' ').nth(1) == Some(NOTHING))
 }

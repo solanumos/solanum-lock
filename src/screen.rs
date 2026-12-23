@@ -74,6 +74,7 @@ pub enum Message {
     Notes(Noted),
     Layout(Option<String>),
     Powers(Vec<Power>),
+    Bare(bool),
 }
 
 struct Guard {
@@ -432,6 +433,7 @@ pub struct Screen {
     colours: Colours,
     sizes: Sizes,
     secret: Secret,
+    bare: bool,
     request: File,
     answer: Option<File>,
     said: Option<File>,
@@ -496,6 +498,7 @@ impl Screen {
             },
             sizes: Sizes::at(1.0),
             secret: Secret::new()?,
+            bare: false,
             request,
             answer: Some(answer),
             said,
@@ -596,7 +599,8 @@ impl Screen {
     }
 
     fn submit(&mut self) -> Act {
-        if self.pending || self.unlocking || self.secret.is_empty() {
+        let nothing = self.secret.is_empty() && !self.bare;
+        if self.pending || self.unlocking || nothing {
             return Act::NONE;
         }
         let length = u32::try_from(self.secret.bytes().len()).unwrap_or(u32::MAX);
@@ -1174,6 +1178,7 @@ impl Program for Screen {
         if let Some(said) = self.said.take() {
             feel(said, sender.clone());
         }
+        feeds::password(sender.clone());
         if self.settings.battery {
             feeds::battery(sender.clone());
         }
@@ -1286,6 +1291,10 @@ impl Program for Screen {
             Message::Notes(notes) => self.notes = notes,
             Message::Layout(line) => self.layout = line,
             Message::Powers(found) => self.powers = found,
+            Message::Bare(bare) => {
+                self.bare = bare;
+                return Act::NONE;
+            }
         }
         Act::REDRAW
     }

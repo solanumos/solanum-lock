@@ -15,6 +15,7 @@ use solanum_common::{fs, log, paths, words};
 use crate::screen::Message;
 use crate::settings::Notes;
 use crate::text;
+use crate::you;
 
 const AGAIN: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -286,6 +287,12 @@ fn keyboard() -> Option<String> {
             .map(|name| text::line(name, LINE))
             .filter(|name| !name.is_empty())
     })
+}
+
+pub fn password(sender: Sender<Message>) {
+    spawn("password", move || {
+        sender.send(Message::Bare(you::bare()));
+    });
 }
 
 pub fn screens_on() {
