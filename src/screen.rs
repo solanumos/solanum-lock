@@ -409,9 +409,10 @@ fn lines(canvas: &Canvas<'_>, (face, size): (Face, u32), text: &str, room: i32) 
         .split_inclusive(' ')
         .flat_map(|word| text::pieces(word, |part| across(part) > room))
         .collect();
+    let side = text::side(text);
     flow(canvas, (face, size), &parts, "", room)
         .into_iter()
-        .map(|line| line.trim_end().to_string())
+        .map(|line| format!("{side}{}", line.trim_end()))
         .collect()
 }
 
