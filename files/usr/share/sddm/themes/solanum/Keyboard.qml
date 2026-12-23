@@ -13,7 +13,7 @@ Rectangle {
   property bool shifted: false
   property bool signs: false
   readonly property var letters: ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]
-  readonly property var marks: ["1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\",.<>/?\\|"]
+  readonly property var marks: ["1234567890", "!@#$%^&*()", "-_=+[]{};:`", "'\",.<>/?\\|~"]
   readonly property int unit: Math.round(48 * factor)
   readonly property int gap: Math.round(6 * factor)
   readonly property int wholeWidth: 12 * 48 + 13 * 6
@@ -23,12 +23,14 @@ Rectangle {
   signal entered
 
   function type(text) {
+    target.forceActiveFocus();
     target.insert(target.cursorPosition, shifted ? text.toUpperCase() : text);
     shifted = false;
     typed();
   }
 
   function erase() {
+    target.forceActiveFocus();
     if (target.cursorPosition > 0)
       target.remove(target.cursorPosition - 1, target.cursorPosition);
     typed();

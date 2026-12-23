@@ -620,18 +620,15 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     y: foot - height
     visible: chosen.keyboard
-    target: password
+    target: root.entry()
     ink: root.foreground
     paper: root.background
     panel: root.panel
     line: root.line
     family: root.displayFamily
     factor: Math.max(0.5, Math.min(root.textScale, (foot - taken) / wholeHeight, (root.width - 2 * root.size(8)) / wholeWidth))
-    onTyped: {
-      root.edited();
-      password.forceActiveFocus();
-    }
-    onEntered: root.login()
+    onTyped: root.edited()
+    onEntered: target === typedName ? password.forceActiveFocus() : root.login()
   }
 
   Row {
