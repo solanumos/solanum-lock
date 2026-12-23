@@ -2,6 +2,18 @@
 set -a
 [ ! -r /usr/share/solanum/desktop/keyboard.sh ] || . /usr/share/solanum/desktop/keyboard.sh
 set +a
+known() {
+  variants="$XKB_DEFAULT_VARIANT,"
+  for layout in $(printf '%s' "$XKB_DEFAULT_LAYOUT" | tr ',' ' '); do
+    variant=${variants%%,*} variants=${variants#*,} symbols=
+    for folder in /usr/share/X11/xkb /etc/xkb; do
+      [ ! -f "$folder/symbols/${layout%%(*}" ] || symbols=$folder/symbols/${layout%%(*}
+    done
+    [ -n "$symbols" ] || return 1
+    [ -z "$variant" ] || grep -Eq "^[^/]*xkb_symbols[[:space:]]+\"$variant\"" "$symbols" || return 1
+  done
+}
+known || XKB_DEFAULT_LAYOUT=us XKB_DEFAULT_VARIANT=
 config=$(mktemp -p "${XDG_RUNTIME_DIR:-/tmp}" weston.XXXXXX) || exec weston --shell=kiosk "$@"
 own=${XDG_CONFIG_HOME:-$HOME/.config}/weston.ini
 [ -r "$own" ] || own=/etc/xdg/weston/weston.ini
