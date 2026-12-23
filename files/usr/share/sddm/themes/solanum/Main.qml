@@ -29,6 +29,7 @@ Rectangle {
   readonly property bool capsLock: keyboard.capsLock || capitals
   property bool capitals: false
   property string alphabet: ""
+  property bool checking: false
   property bool failed: false
   property string sure: ""
   property date now: new Date()
@@ -113,8 +114,13 @@ Rectangle {
   function login() {
     const asked = sure !== "";
     root.edited();
-    if (!asked || password.text)
-      sddm.login(root.userName, password.text, root.sessionIndex);
+    if (checking || asked && !password.text)
+      return;
+    const secret = password.text;
+    password.text = "";
+    checking = true;
+    patience.restart();
+    sddm.login(root.userName, secret, root.sessionIndex);
   }
 
   function hasty(action) {
@@ -148,7 +154,7 @@ Rectangle {
   }
 
   function nextUser() {
-    if (typed || users.count < 2)
+    if (typed || checking || users.count < 2)
       return;
     userIndex = (Math.min(userIndex, users.count - 1) + 1) % users.count;
     password.text = "";
@@ -276,8 +282,7 @@ Rectangle {
     target: sddm
 
     function onLoginFailed() {
-      password.text = "";
-      root.back();
+      root.checking = false;
       root.failed = true;
     }
   }
@@ -293,6 +298,13 @@ Rectangle {
     id: think
 
     interval: 500
+  }
+
+  Timer {
+    id: patience
+
+    interval: 30000
+    onTriggered: root.checking = false
   }
 
   Repeater {
@@ -539,7 +551,7 @@ Rectangle {
         objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(implicitWidth, root.width - 2 * root.size(28))
-        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
         color: loud ? root.background : root.muted
 
         Plate {
