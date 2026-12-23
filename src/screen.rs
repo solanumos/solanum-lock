@@ -647,11 +647,16 @@ impl Screen {
         if sym.is_modifier_key() || (key.repeat && self.chosen.is_some()) {
             return Act::REDRAW;
         }
+        let asked = self.sure.is_some();
         if let Some(act) = self.choose(sym) {
             return act;
         }
         if sym == Keysym::Return || sym == Keysym::KP_Enter || sym == Keysym::ISO_Enter {
-            return self.submit();
+            let act = self.submit();
+            return Act {
+                redraw: act.redraw || asked,
+                ..act
+            };
         }
         if self.unlocking {
             return Act::NONE;
