@@ -3,6 +3,7 @@ Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
 Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, pkexec, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
 Suggests: fprintd
+Provides: sddm-theme
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-lock
