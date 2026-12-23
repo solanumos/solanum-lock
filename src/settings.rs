@@ -20,6 +20,7 @@ pub enum Notes {
 
 pub struct Settings {
     pub clock: Clock,
+    pub half: bool,
     pub date: bool,
     pub name: bool,
     pub message: String,
@@ -42,6 +43,8 @@ impl Settings {
             Some("none") => Clock::Hidden,
             _ => Clock::Large,
         };
+        let hours = conf.word("hours", &["24h", "12h"]);
+        let half = hours.as_deref() == Some("12h");
         let notes = match conf.word("notes", &["count", "text", "none"]).as_deref() {
             Some("text") => Notes::Text,
             Some("none") => Notes::Hidden,
@@ -49,6 +52,7 @@ impl Settings {
         };
         Settings {
             clock,
+            half,
             date: conf.yes("date").unwrap_or(true),
             name: conf.yes("name").unwrap_or(true),
             message: text::line(conf.text("message").unwrap_or_default(), MESSAGE),

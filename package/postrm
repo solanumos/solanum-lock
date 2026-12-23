@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+  theme="$DPKG_ROOT/usr/share/sddm/themes/solanum"
+  rm -f "$theme/theme.conf.user"
+  if [ -d "$theme" ]; then
+    rmdir --ignore-fail-on-non-empty "$theme"
+  fi
+fi

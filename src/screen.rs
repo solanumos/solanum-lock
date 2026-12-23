@@ -275,6 +275,7 @@ struct Row {
     face: Face,
     size: u32,
     text: String,
+    part: String,
     colour: Colour,
     above: i32,
 }
@@ -418,11 +419,13 @@ fn lines(canvas: &Canvas<'_>, (face, size): (Face, u32), text: &str, room: i32) 
 }
 
 fn wrapped(canvas: &Canvas<'_>, row: Row, room: i32) -> Vec<Row> {
+    let mut part = row.part;
     lines(canvas, (row.face, row.size), &row.text, room)
         .into_iter()
         .enumerate()
         .map(|(at, text)| Row {
             text,
+            part: std::mem::take(&mut part),
             above: if at == 0 { row.above } else { 0 },
             ..row
         })
@@ -497,6 +500,7 @@ impl Screen {
         let settings = Settings::load();
         let finger = finger.filter(|_| settings.finger);
         let (near, said) = finger.map(|ends| (ends.near, ends.said)).unzip();
+        let time = clock::now(settings.half);
         Ok(Screen {
             shared,
             settings,
@@ -518,7 +522,7 @@ impl Screen {
             asked: 0,
             started: SystemTime::now(),
             name: text::line(&you::called(), NAME),
-            time: clock::now(),
+            time,
             pending: false,
             wrong: false,
             full: false,
@@ -867,6 +871,7 @@ impl Screen {
             face,
             size,
             text: text.clone(),
+            part: String::new(),
             colour,
             above,
         };
@@ -878,7 +883,10 @@ impl Screen {
             Clock::Hidden => None,
         };
         if let Some(size) = clock.filter(|_| !self.time.clock.is_empty()) {
-            rows.push(row(Face::Display, size, &self.time.clock, fg, 0));
+            rows.push(Row {
+                part: self.time.part.clone(),
+                ..row(Face::Display, size, &self.time.clock, fg, 0)
+            });
         }
         if self.settings.date && !self.time.date.is_empty() {
             rows.push(row(Face::Display, sizes.heading, &self.time.date, muted, 0));
@@ -905,6 +913,7 @@ impl Screen {
             face: Face::Body,
             size: sizes.body,
             text,
+            part: String::new(),
             colour: self.colours.muted,
             above,
         };
@@ -1147,10 +1156,19 @@ impl Screen {
         canvas.fill(self.colours.bg);
         let page = self.fit(canvas);
         let gap = self.sizes.gap;
+        let (small, muted) = (self.sizes.heading, self.colours.muted);
         let middle = |canvas: &mut Canvas<'_>, row: &Row, y: i32| {
             let (width, height) = canvas.measure(row.face, row.size, &row.text);
-            let x = (canvas.width() - width) / 2;
+            let more = match row.part.as_str() {
+                "" => 0,
+                part => gap + canvas.measure(row.face, small, part).0,
+            };
+            let x = (canvas.width() - width - more) / 2;
             canvas.text(row.face, row.size, x, y, &row.text, row.colour);
+            if more > 0 {
+                let base = y + (row.size - small) as i32;
+                canvas.text(row.face, small, x + width + gap, base, &row.part, muted);
+            }
             height
         };
         let mut y = page.top;
@@ -1272,7 +1290,7 @@ impl Program for Screen {
             self.secret.wipe();
             self.full = false;
         }
-        let time = clock::now();
+        let time = clock::now(self.settings.half);
         let changed = time.clock != self.time.clock || time.date != self.time.date;
         let wait = time.wait;
         self.time = time;
