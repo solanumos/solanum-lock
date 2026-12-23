@@ -1,3 +1,7 @@
+use pangocairo::FontMap;
+use pangocairo::pango::prelude::FontMapExt;
+use pangocairo::pango::{Layout, WrapMode};
+
 const HIDDEN: [char; 12] = [
     '\u{061C}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
@@ -34,6 +38,37 @@ pub fn cut(text: &str, most: usize) -> String {
 
 pub fn line(text: &str, most: usize) -> String {
     cut(&plain(text), most)
+}
+
+fn broken(text: &str, wrap: WrapMode) -> Vec<&str> {
+    let layout = Layout::new(&FontMap::default().create_context());
+    layout.set_text(text);
+    layout.set_width(1);
+    layout.set_wrap(wrap);
+    let lines = layout.lines_readonly().into_iter();
+    lines
+        .filter_map(|line| {
+            let start = usize::try_from(line.start_index()).ok()?;
+            let length = usize::try_from(line.length()).ok()?;
+            text.get(start..start + length)
+        })
+        .collect()
+}
+
+pub fn pieces(word: &str, wide: impl Fn(&str) -> bool) -> Vec<&str> {
+    if !wide(word) {
+        return vec![word];
+    }
+    let pieces = broken(word, WrapMode::Word).into_iter();
+    pieces
+        .flat_map(|piece| {
+            if wide(piece) {
+                broken(piece, WrapMode::Char)
+            } else {
+                vec![piece]
+            }
+        })
+        .collect()
 }
 
 pub fn apart(text: &str) -> String {

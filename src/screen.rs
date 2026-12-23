@@ -384,20 +384,38 @@ fn flow(
         lines
     };
     let widest = parts.iter().map(|(_, width)| *width).max().unwrap_or(room);
-    let mut lines = fill(room);
-    for less in (widest..room).rev() {
-        let tried = fill(less);
-        if tried.len() > lines.len() {
-            break;
+    let fewest = fill(room).len();
+    let (mut less, mut most) = (widest, room);
+    while less < most {
+        let middle = less + (most - less) / 2;
+        if fill(middle).len() > fewest {
+            less = middle + 1;
+        } else {
+            most = middle;
         }
-        lines = tried;
     }
-    lines.into_iter().map(|(line, _)| line).collect()
+    fill(most).into_iter().map(|(line, _)| line).collect()
+}
+
+fn lines(canvas: &Canvas<'_>, (face, size): (Face, u32), text: &str, room: i32) -> Vec<String> {
+    let across = |part: &str| canvas.measure(face, size, part).0;
+    if across(text) <= room {
+        return vec![text.to_string()];
+    }
+    let room = room + across(" ");
+    let spaced = format!("{text} ");
+    let parts: Vec<&str> = spaced
+        .split_inclusive(' ')
+        .flat_map(|word| text::pieces(word, |part| across(part) > room))
+        .collect();
+    flow(canvas, (face, size), &parts, "", room)
+        .into_iter()
+        .map(|line| line.trim_end().to_string())
+        .collect()
 }
 
 fn wrapped(canvas: &Canvas<'_>, row: Row, room: i32) -> Vec<Row> {
-    let words: Vec<&str> = row.text.split(' ').collect();
-    flow(canvas, (row.face, row.size), &words, " ", room)
+    lines(canvas, (row.face, row.size), &row.text, room)
         .into_iter()
         .enumerate()
         .map(|(at, text)| Row {
@@ -921,10 +939,7 @@ impl Screen {
         let wide = canvas.width() - 2 * sizes.corner;
         let (_, line) = canvas.measure(Face::Body, sizes.body, "M");
         let (_, label) = canvas.measure(Face::Display, sizes.label, "M");
-        let lines = |text: &str| {
-            let words: Vec<&str> = text.split(' ').collect();
-            flow(canvas, (Face::Body, sizes.body), &words, " ", wide)
-        };
+        let lines = |text: &str| lines(canvas, (Face::Body, sizes.body), text, wide);
         let high = |rows: &[Row]| -> i32 {
             rows.iter()
                 .map(|row| row.above + canvas.measure(row.face, row.size, &row.text).1)
