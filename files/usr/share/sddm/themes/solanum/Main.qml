@@ -37,8 +37,8 @@ Rectangle {
   Keys.onPressed: event => {
     if (event.key === Qt.Key_CapsLock && !event.isAutoRepeat)
       capitals = !capitals;
-    else
-      root.heard(event);
+    root.heard(event);
+    root.strayed(event);
   }
 
   function size(pixels) {
@@ -95,6 +95,15 @@ Rectangle {
       capitals = (letter === letter.toUpperCase()) !== Boolean(event.modifiers & Qt.ShiftModifier);
   }
 
+  function strayed(event) {
+    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier) || !/^[^\x00-\x20\x7f]/.test(event.text))
+      return;
+    const entry = root.entry();
+    entry.forceActiveFocus();
+    entry.insert(entry.cursorPosition, event.text);
+    root.edited();
+  }
+
   function login() {
     const asked = sure !== "";
     root.edited();
@@ -123,9 +132,13 @@ Rectangle {
     sure = "";
   }
 
+  function entry() {
+    return typedName.activeFocus || typed && !typedName.text && !password.activeFocus ? typedName : password;
+  }
+
   function back() {
     sure = "";
-    (typed && !typedName.text ? typedName : password).forceActiveFocus();
+    root.entry().forceActiveFocus();
   }
 
   function nextUser() {
