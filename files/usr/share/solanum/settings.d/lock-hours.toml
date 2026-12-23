@@ -1,25 +1,4 @@
 [[row]]
-name = "lock.hours"
-page = "lock"
-section = "Lock screen"
-after = "lock.clock"
-label = "12 or 24 hours"
-help = "How the lock screen's clock tells the time"
-keywords = ["12-hour", "24-hour", "am", "pm", "time format"]
-kind = "choice"
-conf = "lock/lock.conf"
-key = "hours"
-when = ["lock.clock!=none"]
-
-[[row.choice]]
-value = "24h"
-label = "24 hours, 15:30"
-
-[[row.choice]]
-value = "12h"
-label = "12 hours, 3:30 PM"
-
-[[row]]
 name = "lock.login-hours"
 page = "lock"
 section = "Login screen"
