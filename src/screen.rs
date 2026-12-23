@@ -470,6 +470,14 @@ pub struct Screen {
     sure: Option<(Power, Instant)>,
 }
 
+fn put<T: PartialEq>(held: &mut T, new: T) -> Act {
+    if *held == new {
+        return Act::NONE;
+    }
+    *held = new;
+    Act::REDRAW
+}
+
 fn label(power: Power) -> String {
     match power {
         Power::Suspend => words::t("SLEEP", &[]),
@@ -1278,39 +1286,39 @@ impl Program for Screen {
 
     fn message(&mut self, message: Message) -> Act {
         match message {
-            Message::Answer(yes) => return self.answered(yes),
-            Message::Finger(finger) => return self.finger(finger),
+            Message::Answer(yes) => self.answered(yes),
+            Message::Finger(finger) => self.finger(finger),
             Message::Told(line) => {
                 if !self.pending || line.is_empty() || self.told.len() >= pam::MESSAGES {
                     return Act::NONE;
                 }
                 self.told.push(line);
+                Act::REDRAW
             }
             Message::Late(asked) if self.pending && asked == self.asked => {
                 log::error(format_args!(
                     "PAM didn't answer in {} s, so the lock quits with the session locked",
                     PATIENCE.as_secs()
                 ));
-                return Act::QUIT;
+                Act::QUIT
             }
-            Message::Late(_) => return Act::NONE,
-            Message::Gone if self.unlocking => return Act::NONE,
+            Message::Late(_) => Act::NONE,
+            Message::Gone if self.unlocking => Act::NONE,
             Message::Gone => {
                 log::error("the PAM child ended, so the lock quits with the session locked");
-                return Act::QUIT;
+                Act::QUIT
             }
-            Message::Battery(line) => self.battery = line,
-            Message::Track(line) => self.track = line,
-            Message::Weather(line) => self.weather = line,
-            Message::Notes(notes) => self.notes = notes,
-            Message::Layout(line) => self.layout = line,
-            Message::Powers(found) => self.powers = found,
+            Message::Battery(line) => put(&mut self.battery, line),
+            Message::Track(line) => put(&mut self.track, line),
+            Message::Weather(line) => put(&mut self.weather, line),
+            Message::Notes(notes) => put(&mut self.notes, notes),
+            Message::Layout(line) => put(&mut self.layout, line),
+            Message::Powers(found) => put(&mut self.powers, found),
             Message::Bare(bare) => {
                 self.bare = bare;
-                return Act::NONE;
+                Act::NONE
             }
         }
-        Act::REDRAW
     }
 
     fn locked(&mut self) -> Act {

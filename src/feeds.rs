@@ -32,7 +32,7 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Noted {
     pub count: Option<String>,
     pub lines: Vec<String>,
