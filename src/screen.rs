@@ -50,6 +50,7 @@ const SMALLEST: f64 = 0.5;
 const PATIENCE: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(100);
 const NEAR: Duration = Duration::from_secs(5);
+const THINK: Duration = Duration::from_millis(500);
 
 pub struct Wiring {
     pub request: File,
@@ -444,7 +445,7 @@ pub struct Screen {
     pointed: Option<(Place, Power)>,
     pressed: Option<(Place, Power)>,
     chosen: Option<usize>,
-    sure: Option<Power>,
+    sure: Option<(Power, Instant)>,
 }
 
 fn label(power: Power) -> String {
@@ -692,11 +693,20 @@ impl Screen {
         Some(Act::REDRAW)
     }
 
+    fn hasty(&self, power: Power) -> bool {
+        self.sure
+            .is_some_and(|(asked, since)| asked == power && since.elapsed() < THINK)
+    }
+
     fn ask(&mut self, power: Power) -> bool {
-        if power != Power::Suspend && self.sure.replace(power) != Some(power) {
+        if self.hasty(power) {
             return false;
         }
-        self.sure = None;
+        let asked = self.sure.take().map(|(asked, _)| asked);
+        if power != Power::Suspend && asked != Some(power) {
+            self.sure = Some((power, Instant::now()));
+            return false;
+        }
         log::info(format_args!("asking logind to {power:?}"));
         feeds::power(power);
         true
@@ -731,7 +741,11 @@ impl Screen {
     }
 
     fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
-        self.pressed = self.button(place, x, y).map(|power| (place.clone(), power));
+        let power = self.button(place, x, y);
+        if power.is_some_and(|power| self.hasty(power)) {
+            return Act::NONE;
+        }
+        self.pressed = power.map(|power| (place.clone(), power));
         let aside = self.pressed.is_none() && self.sure.take().is_some();
         if self.pressed.is_some() || aside {
             Act::REDRAW
@@ -769,7 +783,7 @@ impl Screen {
         if self.away {
             return Some((words::t("Another window has the keyboard", &[]), true));
         }
-        if let Some(power) = self.sure {
+        if let Some((power, _)) = self.sure {
             let words = match power {
                 Power::Restart => "Press it again to restart",
                 _ => "Press it again to shut down",

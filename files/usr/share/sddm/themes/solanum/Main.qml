@@ -102,9 +102,16 @@ Rectangle {
       sddm.login(root.userName, password.text, root.sessionIndex);
   }
 
+  function hasty(action) {
+    return think.running && sure !== "" && sure === action;
+  }
+
   function press(action) {
+    if (hasty(action))
+      return;
     if (action !== "suspend" && sure !== action) {
       sure = action;
+      think.restart();
       return;
     }
     sure = "";
@@ -164,12 +171,14 @@ Rectangle {
     id: word
 
     property string label
+    property string action
     property bool open: false
     readonly property bool held: activeFocus || point.containsPress
     readonly property bool near: open || point.containsMouse
 
     signal hit
 
+    onHit: action && root.press(action)
     width: letters.width + 2 * root.size(8)
     height: Math.max(root.size(28), letters.height)
     color: held ? root.foreground : near ? root.shade : "transparent"
@@ -198,10 +207,15 @@ Rectangle {
     MouseArea {
       id: point
 
+      property bool soon: false
+
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
+      onPressed: soon = root.hasty(word.action)
       onClicked: {
+        if (soon)
+          return;
         const shut = access.open && word === button;
         if (access.open)
           root.back();
@@ -254,6 +268,12 @@ Rectangle {
     running: true
     repeat: true
     onTriggered: root.now = new Date()
+  }
+
+  Timer {
+    id: think
+
+    interval: 500
   }
 
   Repeater {
@@ -629,20 +649,20 @@ Rectangle {
 
     Word {
       label: "Sleep"
+      action: "suspend"
       visible: sddm.canSuspend
-      onHit: root.press("suspend")
     }
 
     Word {
       label: "Restart"
+      action: "reboot"
       visible: sddm.canReboot
-      onHit: root.press("reboot")
     }
 
     Word {
       label: "Shut down"
+      action: "powerOff"
       visible: sddm.canPowerOff
-      onHit: root.press("powerOff")
     }
   }
 
