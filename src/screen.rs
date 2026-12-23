@@ -287,6 +287,7 @@ struct Page {
     kept: i32,
     under: i32,
     told: Vec<String>,
+    asks: bool,
     below: Vec<Row>,
     top: i32,
     over: i32,
@@ -960,14 +961,18 @@ impl Screen {
         let below = self.below(canvas);
         let (said, loud) = self.status().unwrap_or_default();
         let said = lines(&said);
-        let lost = self.sure.filter(|_| !self.away);
-        let lost = lost.map(|_| words::t("What isn't saved is lost", &[]));
-        let told = lost.iter().chain(&self.told);
-        let told: Vec<String> = told.flat_map(|told| lines(told)).collect();
+        let lost = lines(&words::t("What isn't saved is lost", &[]));
+        let mut told: Vec<String> = self.told.iter().flat_map(|told| lines(told)).collect();
         let kept = count(&lines(&self.prompt()));
         let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
-        let under = if loud && !told.is_empty() { LEADING } else { 0 };
-        let more = (count(&said) - kept).max(0) + under + count(&told) + sizes.gap + label;
+        let mut under = if loud && !told.is_empty() { LEADING } else { 0 };
+        let last = (sizes.gap + label).max(LEADING + count(&lost));
+        let more = (count(&said) - kept).max(0) + under + count(&told) + last;
+        let asks = self.sure.is_some() && !self.away;
+        if asks {
+            under = LEADING;
+            told.splice(..0, lost);
+        }
         let ceiling = self.ceiling(canvas);
         let floor = canvas.height() - sizes.margin - high(&below) - more;
         let above = rows
@@ -983,6 +988,7 @@ impl Screen {
             kept,
             under,
             told,
+            asks,
             below,
             top: middle.min(floor - block).max(ceiling),
             over: ceiling + block - floor,
@@ -1154,7 +1160,9 @@ impl Screen {
         for told in &page.told {
             y += self.say(canvas, y, told, false);
         }
-        self.labels(canvas, y + gap);
+        if !page.asks {
+            self.labels(canvas, y + gap);
+        }
         let mut bottom = canvas.height() - self.sizes.margin;
         for row in page.below.iter().rev() {
             bottom -= canvas.measure(row.face, row.size, &row.text).1;

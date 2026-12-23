@@ -368,8 +368,7 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     y: {
       const edges = keys.visible ? ceiling + floor : parent.height;
-      const lowest = floor - height - (lost.visible ? lost.height : 0);
-      return Math.floor(Math.max(ceiling, Math.min((edges - height - air) / 2, lowest)));
+      return Math.floor(Math.max(ceiling, Math.min((edges - height - air) / 2, floor - height)));
     }
     spacing: Math.max(root.size(33), Math.min(root.size(66), spare - (timed ? clock.height : 0)))
 
@@ -561,46 +560,40 @@ Rectangle {
     }
   }
 
-  Column {
+  Body {
+    id: lost
+
+    objectName: "lost"
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.top: middle.bottom
+    topPadding: root.size(4)
+    visible: root.sure !== ""
+    text: "What isn't saved is lost"
+  }
 
-    Body {
-      id: lost
+  Row {
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.top: middle.bottom
+    anchors.topMargin: root.size(11)
+    spacing: root.size(22)
+    visible: !lost.visible
 
-      objectName: "lost"
-      anchors.horizontalCenter: parent.horizontalCenter
-      topPadding: root.size(4)
-      visible: root.sure !== ""
-      text: "What isn't saved is lost"
+    Display {
+      objectName: "layout"
+      visible: text !== ""
+      size: 11
+      text: (root.layoutName || root.alphabet).toUpperCase()
+      color: root.muted
     }
 
-    Item {
-      width: 1
-      height: root.size(11)
-    }
+    Display {
+      objectName: "caps"
+      visible: root.capsLock
+      size: 11
+      text: "CAPS LOCK"
+      color: root.background
 
-    Row {
-      anchors.horizontalCenter: parent.horizontalCenter
-      spacing: root.size(22)
-
-      Display {
-        objectName: "layout"
-        visible: text !== ""
-        size: 11
-        text: (root.layoutName || root.alphabet).toUpperCase()
-        color: root.muted
-      }
-
-      Display {
-        objectName: "caps"
-        visible: root.capsLock
-        size: 11
-        text: "CAPS LOCK"
-        color: root.background
-
-        Plate {}
-      }
+      Plate {}
     }
   }
 
