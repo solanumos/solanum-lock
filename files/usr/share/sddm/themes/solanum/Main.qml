@@ -30,6 +30,7 @@ Rectangle {
   property bool capitals: false
   property string alphabet: ""
   property bool checking: false
+  property bool next: false
   property bool failed: false
   property string sure: ""
   property date now: new Date()
@@ -114,6 +115,7 @@ Rectangle {
   function login() {
     const asked = sure !== "";
     root.edited();
+    next = checking && password.text !== "";
     if (checking || asked && !password.text)
       return;
     const secret = password.text;
@@ -121,6 +123,11 @@ Rectangle {
     checking = true;
     patience.restart();
     sddm.login(root.userName, secret, root.sessionIndex);
+  }
+
+  function refused() {
+    checking = false;
+    failed = true;
   }
 
   function hasty(action) {
@@ -141,6 +148,7 @@ Rectangle {
 
   function edited() {
     failed = false;
+    next = false;
     sure = "";
   }
 
@@ -282,8 +290,10 @@ Rectangle {
     target: sddm
 
     function onLoginFailed() {
-      root.checking = false;
-      root.failed = true;
+      if (root.next)
+        again.restart();
+      else
+        root.refused();
     }
   }
 
@@ -298,6 +308,18 @@ Rectangle {
     id: think
 
     interval: 500
+  }
+
+  Timer {
+    id: again
+
+    interval: 500
+    onTriggered: {
+      const asked = root.next;
+      root.refused();
+      if (asked)
+        root.login();
+    }
   }
 
   Timer {
