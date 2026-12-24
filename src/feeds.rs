@@ -302,6 +302,15 @@ pub fn screens_on() {
     }
 }
 
+pub fn next_layout() {
+    spawn("switch", || {
+        let next = "input type:keyboard xkb_switch_layout next";
+        if let Err(error) = Sway::connect().and_then(|mut sway| sway.run(next)) {
+            log::warn(format_args!("the layout stays as it is: {error}"));
+        }
+    });
+}
+
 pub fn powers(sender: Sender<Message>) {
     spawn("power", move || {
         let Ok(bus) = Bus::system() else {

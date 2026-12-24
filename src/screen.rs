@@ -78,6 +78,12 @@ pub enum Message {
     Bare(bool),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Word {
+    Layout,
+    Power(Power),
+}
+
 struct Guard {
     status: Option<File>,
     unlocked: bool,
@@ -468,9 +474,9 @@ pub struct Screen {
     notes: Noted,
     layout: Option<String>,
     powers: Vec<Power>,
-    buttons: HashMap<Place, Vec<(Rect, Power)>>,
-    pointed: Option<(Place, Power)>,
-    pressed: Option<(Place, Power)>,
+    buttons: HashMap<Place, Vec<(Rect, Word)>>,
+    pointed: Option<(Place, Word)>,
+    pressed: Option<(Place, Word)>,
     chosen: Option<usize>,
     sure: Option<(Power, Instant)>,
     held: bool,
@@ -765,17 +771,17 @@ impl Screen {
         true
     }
 
-    fn button(&self, place: &Place, x: f64, y: f64) -> Option<Power> {
+    fn button(&self, place: &Place, x: f64, y: f64) -> Option<Word> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         self.buttons
             .get(place)?
             .iter()
             .find(|(area, _)| area.contains(x, y))
-            .map(|(_, power)| *power)
+            .map(|(_, word)| *word)
     }
 
     fn point(&mut self, place: &Place, x: f64, y: f64) -> Act {
-        let pointed = self.button(place, x, y).map(|power| (place.clone(), power));
+        let pointed = self.button(place, x, y).map(|word| (place.clone(), word));
         if pointed == self.pointed {
             return Act::NONE;
         }
@@ -794,11 +800,11 @@ impl Screen {
     }
 
     fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
-        let power = self.button(place, x, y);
-        if power.is_some_and(|power| self.hasty(power)) {
+        let word = self.button(place, x, y);
+        if word.is_some_and(|word| matches!(word, Word::Power(power) if self.hasty(power))) {
             return Act::NONE;
         }
-        self.pressed = power.map(|power| (place.clone(), power));
+        self.pressed = word.map(|word| (place.clone(), word));
         let held = std::mem::take(&mut self.held);
         let aside = self.pressed.is_none() && self.sure.take().is_some() || held;
         if self.pressed.is_some() || aside {
@@ -809,11 +815,16 @@ impl Screen {
     }
 
     fn release(&mut self, place: &Place, x: f64, y: f64) -> Act {
-        let Some((at, power)) = self.pressed.take() else {
+        let Some((at, word)) = self.pressed.take() else {
             return Act::NONE;
         };
-        if at == *place && self.button(place, x, y) == Some(power) {
-            self.ask(power);
+        if at == *place && self.button(place, x, y) == Some(word) {
+            match word {
+                Word::Layout => feeds::next_layout(),
+                Word::Power(power) => {
+                    self.ask(power);
+                }
+            }
         }
         Act::REDRAW
     }
@@ -1104,7 +1115,21 @@ impl Screen {
         height
     }
 
-    fn labels(&self, canvas: &mut Canvas<'_>, top: i32) {
+    fn inks(&self, place: &Place, word: Word, chosen: bool) -> (Colour, Colour) {
+        let here = |held: &Option<(Place, Word)>| {
+            held.as_ref()
+                .is_some_and(|(at, held)| at == place && *held == word)
+        };
+        if chosen || here(&self.pressed) {
+            (self.colours.fg, self.colours.bg)
+        } else if here(&self.pointed) {
+            (self.colours.shade, self.colours.fg)
+        } else {
+            (self.colours.bg, self.colours.muted)
+        }
+    }
+
+    fn labels(&mut self, place: &Place, canvas: &mut Canvas<'_>, top: i32) {
         let sizes = self.sizes;
         let mut parts: Vec<(String, bool)> = Vec::new();
         if self.settings.layout {
@@ -1129,7 +1154,17 @@ impl Screen {
             if *inverted {
                 self.inverted(canvas, Face::Display, sizes.label, x, top, text);
             } else {
-                canvas.text(Face::Display, sizes.label, x, top, text, self.colours.muted);
+                let area = Rect {
+                    x: x - PAD,
+                    y: top,
+                    width: width + 2 * PAD,
+                    height: canvas.measure(Face::Display, sizes.label, text).1,
+                };
+                let (ground, ink) = self.inks(place, Word::Layout, false);
+                canvas.rect(area, ground);
+                canvas.text(Face::Display, sizes.label, x, top, text, ink);
+                let words = self.buttons.entry(place.clone()).or_default();
+                words.push((area, Word::Layout));
             }
             x += width + 2 * sizes.gap;
         }
@@ -1138,7 +1173,6 @@ impl Screen {
     fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         let size = self.sizes.label;
         let (top, high) = self.reach(canvas);
-        let mut found = Vec::new();
         let mut right = canvas.width() - self.sizes.corner + grid(size);
         for (at, power) in self.powers.iter().enumerate().rev() {
             let text = label(*power);
@@ -1149,28 +1183,20 @@ impl Screen {
                 width: width + 2 * PAD,
                 height: high,
             };
-            let here = |held: &Option<(Place, Power)>| {
-                held.as_ref()
-                    .is_some_and(|(at, held)| at == place && held == power)
-            };
-            let (ground, ink) = if self.chosen == Some(at) || here(&self.pressed) {
-                (self.colours.fg, self.colours.bg)
-            } else if here(&self.pointed) {
-                (self.colours.shade, self.colours.fg)
-            } else {
-                (self.colours.bg, self.colours.muted)
-            };
+            let word = Word::Power(*power);
+            let (ground, ink) = self.inks(place, word, self.chosen == Some(at));
             canvas.rect(area, ground);
             let y = top + (high - line) / 2;
             canvas.text(Face::Display, size, area.x + PAD, y, &text, ink);
-            found.push((area, *power));
+            let words = self.buttons.entry(place.clone()).or_default();
+            words.push((area, word));
             right -= width + APART;
         }
-        self.buttons.insert(place.clone(), found);
     }
 
     fn paint(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         canvas.fill(self.colours.bg);
+        self.buttons.remove(place);
         let page = self.fit(canvas);
         let gap = self.sizes.gap;
         let (small, muted) = (self.sizes.heading, self.colours.muted);
@@ -1204,7 +1230,7 @@ impl Screen {
             y += self.say(canvas, y, told, false);
         }
         if !page.asks {
-            self.labels(canvas, y + gap);
+            self.labels(place, canvas, y + gap);
         }
         let mut bottom = canvas.height() - self.sizes.margin;
         for row in page.below.iter().rev() {
