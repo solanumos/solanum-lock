@@ -6,7 +6,8 @@ Rectangle {
   id: root
 
   readonly property bool contrast: chosen.contrast
-  readonly property real textScale: chosen.larger ? 1.5 : 1
+  readonly property int sharp: Math.max(1, Math.round(Math.min(width, height) / 1080))
+  readonly property real textScale: sharp * (chosen.larger ? 1.5 : 1)
   readonly property real snug: Math.min(1, height / 720)
   readonly property color background: config.background || "#000000"
   readonly property color foreground: config.foreground || "#FFFFFF"
