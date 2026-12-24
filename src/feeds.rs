@@ -9,6 +9,7 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
+use solanum_common::run::Limit;
 use solanum_common::sway::{EventType, Sway, ipc};
 use solanum_common::{fs, log, paths, words};
 
@@ -292,6 +293,22 @@ fn keyboard() -> Option<String> {
 pub fn password(sender: Sender<Message>) {
     spawn("password", move || {
         sender.send(Message::Bare(you::bare()));
+    });
+}
+
+pub fn scale(sender: Sender<Message>) {
+    spawn("scale", move || {
+        let args = ["get", "org.gnome.desktop.interface", "text-scaling-factor"];
+        let said = Limit::secs(PATIENCE.as_secs()).english();
+        let factor = said
+            .capture("gsettings", &args)
+            .ok()
+            .filter(|said| said.ok())
+            .and_then(|said| said.text().trim().parse().ok())
+            .filter(|factor| (0.5..=4.0).contains(factor));
+        if let Some(factor) = factor {
+            sender.send(Message::Scale(factor));
+        }
     });
 }
 

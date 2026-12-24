@@ -76,6 +76,7 @@ pub enum Message {
     Powers(Vec<Power>),
     Held,
     Bare(bool),
+    Scale(f64),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -443,6 +444,7 @@ pub struct Screen {
     shared: Arc<Shared>,
     settings: Settings,
     colours: Colours,
+    scale: f64,
     sizes: Sizes,
     secret: Secret,
     bare: bool,
@@ -519,6 +521,7 @@ impl Screen {
                 muted: theme.colour("fg-2"),
                 shade: theme.colour("dim"),
             },
+            scale: 1.0,
             sizes: Sizes::at(1.0),
             secret: Secret::new()?,
             bare: false,
@@ -1042,7 +1045,7 @@ impl Screen {
 
     fn fit(&mut self, canvas: &Canvas<'_>) -> Page {
         let room = f64::from(canvas.height());
-        let mut fit = 1.0;
+        let mut fit = self.scale;
         loop {
             self.sizes = Sizes::at(fit);
             let mut page = self.page(canvas);
@@ -1262,6 +1265,7 @@ impl Program for Screen {
             feel(said, sender.clone());
         }
         feeds::password(sender.clone());
+        feeds::scale(sender.clone());
         if self.settings.battery {
             feeds::battery(sender.clone());
         }
@@ -1381,6 +1385,7 @@ impl Program for Screen {
                 }
                 put(&mut self.powers, found)
             }
+            Message::Scale(scale) => put(&mut self.scale, scale),
             Message::Held => put(&mut self.held, true),
             Message::Bare(bare) => {
                 self.bare = bare;
