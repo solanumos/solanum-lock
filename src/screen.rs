@@ -450,6 +450,7 @@ pub struct Screen {
     name: String,
     time: Time,
     pending: bool,
+    next: bool,
     wrong: bool,
     full: bool,
     away: bool,
@@ -524,6 +525,7 @@ impl Screen {
             name: text::line(&you::called(), NAME),
             time,
             pending: false,
+            next: false,
             wrong: false,
             full: false,
             away: false,
@@ -556,6 +558,9 @@ impl Screen {
         self.pending = false;
         if !yes {
             self.wrong = true;
+            if std::mem::take(&mut self.next) && !self.secret.is_empty() {
+                return self.submit();
+            }
             return Act::REDRAW;
         }
         self.open("PAM says yes")
@@ -615,6 +620,7 @@ impl Screen {
     fn submit(&mut self) -> Act {
         let nothing = self.secret.is_empty() && !self.bare;
         if self.pending || self.unlocking || nothing {
+            self.next = self.pending;
             return Act::NONE;
         }
         let length = u32::try_from(self.secret.bytes().len()).unwrap_or(u32::MAX);
@@ -674,6 +680,7 @@ impl Screen {
         if self.unlocking {
             return Act::NONE;
         }
+        self.next = false;
         self.wrong = false;
         self.felt = None;
         let held = key.modifiers;
