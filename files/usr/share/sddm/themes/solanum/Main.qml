@@ -32,6 +32,7 @@ Rectangle {
   property bool checking: false
   property bool next: false
   property bool failed: false
+  property string told: ""
   property string sure: ""
   property date now: new Date()
 
@@ -148,6 +149,7 @@ Rectangle {
 
   function edited() {
     failed = false;
+    told = "";
     next = false;
     sure = "";
   }
@@ -288,6 +290,10 @@ Rectangle {
 
   Connections {
     target: sddm
+
+    function onInformationMessage(message) {
+      root.told = [root.told, message.trim()].filter(line => line).join("\n");
+    }
 
     function onLoginFailed() {
       if (root.next)
@@ -601,16 +607,19 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.top: middle.bottom
     topPadding: root.size(4)
-    visible: root.sure !== ""
-    text: "What isn't saved is lost"
+    width: Math.min(implicitWidth, parent.width - 2 * root.size(28))
+    maximumLineCount: keys.visible ? 1 : 4
+    elide: Text.ElideRight
+    visible: text !== ""
+    text: root.sure ? "What isn't saved is lost" : root.told
   }
 
   Row {
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: middle.bottom
+    anchors.top: lost.visible ? lost.bottom : middle.bottom
     anchors.topMargin: root.size(11)
     spacing: root.size(22)
-    visible: !lost.visible
+    visible: root.sure === ""
 
     Display {
       objectName: "layout"
