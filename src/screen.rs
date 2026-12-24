@@ -3,6 +3,7 @@ use std::ffi::{CStr, c_char, c_int};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -15,7 +16,8 @@ use solanum_common::theme::{Colour, Theme};
 use solanum_common::{log, words};
 
 use crate::clock::{self, Time};
-use crate::feeds;
+use crate::feeds::{self, Noted};
+use crate::finger::{self, Finger};
 use crate::guard;
 use crate::pam;
 use crate::pipe;
@@ -31,18 +33,29 @@ const HEADING: u32 = 22;
 const LABEL: u32 = 11;
 const BODY: u32 = 16;
 const GAP: i32 = 11;
+const PAUSE: i32 = 66;
 const MARGIN: i32 = 44;
+const CORNER: i32 = 28;
+const APART: i32 = 24;
+const REACH: i32 = 28;
+const PAD: i32 = 8;
+const LEADING: i32 = 4;
 const FIELD: i32 = 352;
+const MEASURE: i32 = 528;
 const DOT: i32 = 8;
+const JOINT: &str = "\u{2069}  ·  \u{2068}";
 const NAME: usize = 60;
 const LINE: usize = 60;
 const SMALLEST: f64 = 0.5;
 const PATIENCE: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(100);
+const NEAR: Duration = Duration::from_secs(5);
+const THINK: Duration = Duration::from_millis(500);
 
 pub struct Wiring {
     pub request: File,
     pub answer: File,
+    pub finger: Option<finger::Ends>,
     pub status: File,
     pub ready: File,
     pub state: Option<State>,
@@ -54,11 +67,14 @@ pub enum Message {
     Told(String),
     Late(u64),
     Gone,
+    Finger(Finger),
     Battery(Option<String>),
     Track(Option<String>),
-    Notes(Vec<String>),
+    Weather(Option<String>),
+    Notes(Noted),
     Layout(Option<String>),
     Powers(Vec<Power>),
+    Bare(bool),
 }
 
 struct Guard {
@@ -70,6 +86,7 @@ struct Shared {
     guard: Mutex<Guard>,
     ready: Mutex<Option<File>>,
     state: Option<State>,
+    touched: AtomicBool,
 }
 
 fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -230,17 +247,51 @@ fn listen(mut answer: File, sender: Sender<Message>) -> bool {
         .is_ok()
 }
 
+fn feel(mut said: File, sender: Sender<Message>) {
+    let work = move || {
+        while let Some(finger) = Finger::read(&mut said) {
+            if !sender.send(Message::Finger(finger)) {
+                return;
+            }
+        }
+        sender.send(Message::Finger(Finger::Gone));
+    };
+    let spawned = thread::Builder::new()
+        .name(String::from("finger"))
+        .spawn(work);
+    if let Err(error) = spawned {
+        log::warn(format_args!("a finger can't unlock this time: {error}"));
+    }
+}
+
 struct Colours {
     bg: Colour,
     fg: Colour,
     muted: Colour,
+    shade: Colour,
 }
 
 struct Row {
     face: Face,
     size: u32,
     text: String,
+    part: String,
     colour: Colour,
+    above: i32,
+}
+
+struct Page {
+    rows: Vec<Row>,
+    lead: i32,
+    said: Vec<String>,
+    loud: bool,
+    kept: i32,
+    under: i32,
+    told: Vec<String>,
+    asks: bool,
+    below: Vec<Row>,
+    top: i32,
+    over: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -251,7 +302,9 @@ struct Sizes {
     label: u32,
     body: u32,
     gap: i32,
+    pause: i32,
     margin: i32,
+    corner: i32,
     field: i32,
     dot: i32,
 }
@@ -259,19 +312,124 @@ struct Sizes {
 impl Sizes {
     fn at(fit: f64) -> Sizes {
         let size = |base: u32| ((f64::from(base) * fit).round() as u32).max(1);
+        let pixel = |base: u32| {
+            let steps = (f64::from(base) * fit / f64::from(LABEL)).round() as u32;
+            steps.max(1) * LABEL
+        };
         let length = |base: i32| ((f64::from(base) * fit).round() as i32).max(1);
         Sizes {
-            large: size(LARGE),
-            small: size(SMALL),
-            heading: size(HEADING),
-            label: size(LABEL),
+            large: pixel(LARGE),
+            small: pixel(SMALL),
+            heading: pixel(HEADING),
+            label: pixel(LABEL),
             body: size(BODY),
             gap: length(GAP),
+            pause: length(PAUSE),
             margin: length(MARGIN),
+            corner: length(CORNER),
             field: length(FIELD),
             dot: length(DOT),
         }
     }
+}
+
+fn grid(size: u32) -> i32 {
+    (size / LABEL) as i32
+}
+
+fn air(size: u32) -> i32 {
+    3 * grid(size)
+}
+
+fn cut(canvas: &Canvas<'_>, face: Face, size: u32, text: &str, room: i32) -> (String, i32) {
+    let mut left = text.chars().count();
+    let mut out = text.to_string();
+    loop {
+        let (width, _) = canvas.measure(face, size, &out);
+        if width <= room || left <= 1 {
+            return (out, width);
+        }
+        let less = i64::from(room) * left as i64 / i64::from(width);
+        left = usize::try_from(less).unwrap_or(1).clamp(1, left - 1);
+        out = text::cut(text, left);
+    }
+}
+
+fn flow(
+    canvas: &Canvas<'_>,
+    (face, size): (Face, u32),
+    parts: &[&str],
+    joint: &str,
+    room: i32,
+) -> Vec<String> {
+    let room = room.max(0);
+    let whole = parts.join(joint);
+    if canvas.measure(face, size, &whole).0 <= room {
+        return vec![whole];
+    }
+    let parts: Vec<(String, i32)> = parts
+        .iter()
+        .map(|part| cut(canvas, face, size, part, room))
+        .collect();
+    let (between, _) = canvas.measure(face, size, joint);
+    let fill = |room: i32| {
+        let mut lines: Vec<(String, i32)> = Vec::new();
+        for (part, width) in &parts {
+            match lines.last_mut() {
+                Some((line, used)) if *used + between + width <= room => {
+                    line.push_str(joint);
+                    line.push_str(part);
+                    *used += between + width;
+                }
+                _ => lines.push((part.clone(), *width)),
+            }
+        }
+        lines
+    };
+    let widest = parts.iter().map(|(_, width)| *width).max().unwrap_or(room);
+    let fewest = fill(room).len();
+    let (mut less, mut most) = (widest, room);
+    while less < most {
+        let middle = less + (most - less) / 2;
+        if fill(middle).len() > fewest {
+            less = middle + 1;
+        } else {
+            most = middle;
+        }
+    }
+    fill(most).into_iter().map(|(line, _)| line).collect()
+}
+
+fn lines(canvas: &Canvas<'_>, (face, size): (Face, u32), text: &str, room: i32) -> Vec<String> {
+    let across = |part: &str| canvas.measure(face, size, part).0;
+    if across(text) <= room {
+        return vec![text.to_string()];
+    }
+    let room = room + across(" ");
+    let spaced = format!("{text} ");
+    let parts: Vec<&str> = spaced
+        .split_inclusive(' ')
+        .flat_map(|word| text::pieces(word, |part| across(part) > room))
+        .collect();
+    let side = text::side(text);
+    flow(canvas, (face, size), &parts, "", room)
+        .into_iter()
+        .map(|line| format!("{side}{}", line.trim_end()))
+        .collect()
+}
+
+fn wrapped(canvas: &Canvas<'_>, row: Row, room: i32) -> Vec<Row> {
+    let mut part = row.part;
+    lines(canvas, (row.face, row.size), &row.text, room)
+        .into_iter()
+        .enumerate()
+        .map(|(at, text)| Row {
+            text,
+            part: std::mem::take(&mut part),
+            above: if at == 0 { row.above } else { 0 },
+            ..row
+        })
+        .collect()
 }
 
 pub struct Screen {
@@ -280,8 +438,12 @@ pub struct Screen {
     colours: Colours,
     sizes: Sizes,
     secret: Secret,
+    bare: bool,
     request: File,
     answer: Option<File>,
+    said: Option<File>,
+    near: Option<File>,
+    seen: Option<Instant>,
     sender: Option<Sender<Message>>,
     asked: u64,
     started: SystemTime,
@@ -294,44 +456,73 @@ pub struct Screen {
     leaving: bool,
     told: Vec<String>,
     caps: bool,
+    covered: bool,
     unlocking: bool,
+    reader: Option<Finger>,
+    felt: Option<Finger>,
     battery: Option<String>,
     track: Option<String>,
-    notes: Vec<String>,
+    weather: Option<String>,
+    notes: Noted,
     layout: Option<String>,
     powers: Vec<Power>,
     buttons: HashMap<Place, Vec<(Rect, Power)>>,
+    pointed: Option<(Place, Power)>,
     pressed: Option<(Place, Power)>,
+    chosen: Option<usize>,
+    sure: Option<(Power, Instant)>,
+}
+
+fn put<T: PartialEq>(held: &mut T, new: T) -> Act {
+    if *held == new {
+        return Act::NONE;
+    }
+    *held = new;
+    Act::REDRAW
 }
 
 fn label(power: Power) -> String {
     match power {
         Power::Suspend => words::t("SLEEP", &[]),
         Power::Restart => words::t("RESTART", &[]),
-        _ => words::t("POWER OFF", &[]),
+        _ => words::t("SHUT DOWN", &[]),
     }
 }
 
 impl Screen {
-    fn new(shared: Arc<Shared>, request: File, answer: File) -> io::Result<Screen> {
+    fn new(
+        shared: Arc<Shared>,
+        request: File,
+        answer: File,
+        finger: Option<finger::Ends>,
+    ) -> io::Result<Screen> {
         let theme = Theme::current();
+        let settings = Settings::load();
+        let finger = finger.filter(|_| settings.finger);
+        let (near, said) = finger.map(|ends| (ends.near, ends.said)).unzip();
+        let time = clock::now(settings.half);
         Ok(Screen {
             shared,
-            settings: Settings::load(),
+            settings,
             colours: Colours {
                 bg: theme.colour("bg"),
                 fg: theme.colour("fg"),
                 muted: theme.colour("fg-2"),
+                shade: theme.colour("dim"),
             },
             sizes: Sizes::at(1.0),
             secret: Secret::new()?,
+            bare: false,
             request,
             answer: Some(answer),
+            said,
+            near,
+            seen: None,
             sender: None,
             asked: 0,
             started: SystemTime::now(),
             name: text::line(&you::called(), NAME),
-            time: clock::now(),
+            time,
             pending: false,
             wrong: false,
             full: false,
@@ -339,14 +530,21 @@ impl Screen {
             leaving: false,
             told: Vec::new(),
             caps: false,
+            covered: false,
             unlocking: false,
+            reader: None,
+            felt: None,
             battery: None,
             track: None,
-            notes: Vec::new(),
+            weather: None,
+            notes: Noted::default(),
             layout: None,
             powers: Vec::new(),
             buttons: HashMap::new(),
+            pointed: None,
             pressed: None,
+            chosen: None,
+            sure: None,
         })
     }
 
@@ -360,18 +558,63 @@ impl Screen {
             self.wrong = true;
             return Act::REDRAW;
         }
+        self.open("PAM says yes")
+    }
+
+    fn finger(&mut self, finger: Finger) -> Act {
+        if self.unlocking {
+            return Act::NONE;
+        }
+        match finger {
+            Finger::Match if !self.covered || self.reader.is_none() => {
+                log::warn("a finger matched with no reader asked, so the match is left out");
+                return Act::NONE;
+            }
+            Finger::Match => {
+                self.shared.touched.store(true, Ordering::Relaxed);
+                return self.open("fprintd says the finger matches");
+            }
+            Finger::Ready { .. } => self.reader = Some(finger),
+            Finger::Gone => self.reader = None,
+            Finger::Wrong | Finger::Again | Finger::Spent => {
+                if finger == Finger::Spent {
+                    self.reader = None;
+                }
+                self.wrong = false;
+                self.felt = Some(finger);
+            }
+        }
+        Act::REDRAW
+    }
+
+    fn near(&mut self) {
+        if !self.covered || self.seen.is_some_and(|seen| seen.elapsed() < NEAR) {
+            return;
+        }
+        self.seen = Some(Instant::now());
+        if let Some(near) = &mut self.near {
+            let told = near.write_all(b"h");
+            if told.is_err_and(|error| error.kind() != io::ErrorKind::WouldBlock) {
+                self.near = None;
+            }
+        }
+    }
+
+    fn open(&mut self, why: &str) -> Act {
         self.unlocking = true;
+        self.secret.wipe();
         if let Some(state) = &self.shared.state {
             if let Err(error) = state.free(state::LOCKED) {
                 log::warn(format_args!("the lock's state file: {error}"));
             }
         }
-        log::info("PAM says yes, so the lock unlocks the session");
+        log::info(format_args!("{why}, so the lock unlocks the session"));
         Act::UNLOCK
     }
 
     fn submit(&mut self) -> Act {
-        if self.pending || self.unlocking || self.secret.is_empty() {
+        let nothing = self.secret.is_empty() && !self.bare;
+        if self.pending || self.unlocking || nothing {
             return Act::NONE;
         }
         let length = u32::try_from(self.secret.bytes().len()).unwrap_or(u32::MAX);
@@ -381,6 +624,7 @@ impl Screen {
         }
         self.secret.wipe();
         self.full = false;
+        self.felt = None;
         self.told.clear();
         if let Err(error) = sent {
             log::error(format_args!(
@@ -413,13 +657,25 @@ impl Screen {
     fn key(&mut self, key: &Key) -> Act {
         self.caps = key.modifiers.caps_lock;
         let sym = key.sym;
+        if sym.is_modifier_key() || (key.repeat && self.chosen.is_some()) {
+            return Act::REDRAW;
+        }
+        let asked = self.sure.is_some();
+        if let Some(act) = self.choose(sym) {
+            return act;
+        }
         if sym == Keysym::Return || sym == Keysym::KP_Enter || sym == Keysym::ISO_Enter {
-            return self.submit();
+            let act = self.submit();
+            return Act {
+                redraw: act.redraw || asked,
+                ..act
+            };
         }
         if self.unlocking {
             return Act::NONE;
         }
         self.wrong = false;
+        self.felt = None;
         let held = key.modifiers;
         if sym == Keysym::Escape || (held.ctrl && (sym == Keysym::u || sym == Keysym::U)) {
             self.secret.wipe();
@@ -450,6 +706,53 @@ impl Screen {
         Act::REDRAW
     }
 
+    fn choose(&mut self, sym: Keysym) -> Option<Act> {
+        let asked = self.sure.take();
+        if self.chosen.is_none() && !self.secret.is_empty() {
+            return None;
+        }
+        let last = self.powers.len().checked_sub(1)?;
+        let chosen = self.chosen.map(|at| at.min(last));
+        let next = match (sym, chosen) {
+            (Keysym::Tab, None) => Some(0),
+            (Keysym::Tab, Some(at)) => (at < last).then_some(at + 1),
+            (Keysym::ISO_Left_Tab, None) => Some(last),
+            (Keysym::ISO_Left_Tab, Some(at)) => at.checked_sub(1),
+            (Keysym::Left, Some(at)) => Some(at.saturating_sub(1)),
+            (Keysym::Right, Some(at)) => Some((at + 1).min(last)),
+            (Keysym::Escape, Some(_)) => None,
+            (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter | Keysym::space, Some(at)) => {
+                self.sure = asked;
+                (!self.ask(self.powers[at])).then_some(at)
+            }
+            _ => {
+                self.chosen = None;
+                return None;
+            }
+        };
+        self.chosen = next;
+        Some(Act::REDRAW)
+    }
+
+    fn hasty(&self, power: Power) -> bool {
+        self.sure
+            .is_some_and(|(asked, since)| asked == power && since.elapsed() < THINK)
+    }
+
+    fn ask(&mut self, power: Power) -> bool {
+        if self.hasty(power) {
+            return false;
+        }
+        let asked = self.sure.take().map(|(asked, _)| asked);
+        if power != Power::Suspend && asked != Some(power) {
+            self.sure = Some((power, Instant::now()));
+            return false;
+        }
+        log::info(format_args!("asking logind to {power:?}"));
+        feeds::power(power);
+        true
+    }
+
     fn button(&self, place: &Place, x: f64, y: f64) -> Option<Power> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         self.buttons
@@ -459,9 +762,33 @@ impl Screen {
             .map(|(_, power)| *power)
     }
 
+    fn point(&mut self, place: &Place, x: f64, y: f64) -> Act {
+        let pointed = self.button(place, x, y).map(|power| (place.clone(), power));
+        if pointed == self.pointed {
+            return Act::NONE;
+        }
+        self.pointed = pointed;
+        Act::REDRAW
+    }
+
+    fn leave(&mut self) -> Act {
+        let pointed = self.pointed.take().is_some();
+        let pressed = self.pressed.take().is_some();
+        if pointed || pressed {
+            Act::REDRAW
+        } else {
+            Act::NONE
+        }
+    }
+
     fn press(&mut self, place: &Place, x: f64, y: f64) -> Act {
-        self.pressed = self.button(place, x, y).map(|power| (place.clone(), power));
-        if self.pressed.is_some() {
+        let power = self.button(place, x, y);
+        if power.is_some_and(|power| self.hasty(power)) {
+            return Act::NONE;
+        }
+        self.pressed = power.map(|power| (place.clone(), power));
+        let aside = self.pressed.is_none() && self.sure.take().is_some();
+        if self.pressed.is_some() || aside {
             Act::REDRAW
         } else {
             Act::NONE
@@ -473,15 +800,36 @@ impl Screen {
             return Act::NONE;
         };
         if at == *place && self.button(place, x, y) == Some(power) {
-            log::info(format_args!("asking logind to {power:?}"));
-            feeds::power(power);
+            self.ask(power);
         }
         Act::REDRAW
+    }
+
+    fn prompt(&self) -> String {
+        let Some(Finger::Ready { swipe, which }) = self.reader else {
+            return words::t("Type your password, then press Enter", &[]);
+        };
+        let prompt = if swipe {
+            words::t("Type your password, or swipe your finger", &[])
+        } else {
+            words::t("Type your password, or touch the fingerprint reader", &[])
+        };
+        match finger::label(which) {
+            Some(label) => format!("{prompt} ({label})"),
+            None => prompt,
+        }
     }
 
     fn status(&self) -> Option<(String, bool)> {
         if self.away {
             return Some((words::t("Another window has the keyboard", &[]), true));
+        }
+        if let Some((power, _)) = self.sure {
+            let words = match power {
+                Power::Restart => "Press it again to restart",
+                _ => "Press it again to shut down",
+            };
+            return Some((words::t(words, &[]), true));
         }
         if self.pending {
             return Some((words::t("Checking…", &[]), false));
@@ -489,8 +837,21 @@ impl Screen {
         if self.wrong {
             return Some((words::t("That password isn't right", &[]), true));
         }
+        match self.felt {
+            Some(Finger::Wrong) => {
+                return Some((words::t("That finger didn't match", &[]), true));
+            }
+            Some(Finger::Again) => {
+                return Some((words::t("That didn't read. Try again", &[]), false));
+            }
+            Some(Finger::Spent) => {
+                let said = words::t("Too many wrong fingers. Type your password", &[]);
+                return Some((said, true));
+            }
+            _ => {}
+        }
         if !self.settings.dots {
-            return Some((words::t("Type your password, then press Enter", &[]), false));
+            return Some((self.prompt(), false));
         }
         if self.full {
             return Some((
@@ -499,164 +860,190 @@ impl Screen {
             ));
         }
         if self.secret.is_empty() {
-            return Some((words::t("Type your password, then press Enter", &[]), false));
+            return Some((self.prompt(), false));
         }
         None
     }
 
-    fn rows(&self) -> Vec<Row> {
+    fn rows(&self, canvas: &Canvas<'_>) -> (Vec<Row>, i32) {
         let sizes = self.sizes;
+        let row = |face, size, text: &String, colour, above| Row {
+            face,
+            size,
+            text: text.clone(),
+            part: String::new(),
+            colour,
+            above,
+        };
+        let (fg, muted) = (self.colours.fg, self.colours.muted);
         let mut rows = Vec::new();
-        let size = match self.settings.clock {
+        let clock = match self.settings.clock {
             Clock::Large => Some(sizes.large),
             Clock::Small => Some(sizes.small),
             Clock::Hidden => None,
         };
-        if let Some(size) = size {
+        if let Some(size) = clock.filter(|_| !self.time.clock.is_empty()) {
             rows.push(Row {
-                face: Face::Display,
-                size,
-                text: self.time.clock.clone(),
-                colour: self.colours.fg,
+                part: self.time.part.clone(),
+                ..row(Face::Display, size, &self.time.clock, fg, 0)
             });
         }
-        if self.settings.date {
-            rows.push(Row {
-                face: Face::Display,
-                size: sizes.heading,
-                text: self.time.date.clone(),
-                colour: self.colours.fg,
-            });
+        if self.settings.date && !self.time.date.is_empty() {
+            rows.push(row(Face::Display, sizes.heading, &self.time.date, muted, 0));
         }
+        let mut lead = if rows.is_empty() { 0 } else { sizes.pause };
         if self.settings.name && !self.name.is_empty() {
-            rows.push(Row {
-                face: Face::Display,
-                size: sizes.heading,
-                text: self.name.clone(),
-                colour: self.colours.fg,
-            });
+            rows.push(row(Face::Display, sizes.heading, &self.name, fg, lead));
+            lead = sizes.gap;
         }
-        if !self.settings.message.is_empty() {
-            rows.push(Row {
-                face: Face::Body,
-                size: sizes.body,
-                text: self.settings.message.clone(),
-                colour: self.colours.muted,
-            });
+        let message = &self.settings.message;
+        if !message.is_empty() {
+            rows.push(row(Face::Body, sizes.body, message, muted, lead));
+            lead = sizes.gap;
         }
-        rows.retain(|row| !row.text.is_empty());
-        rows
+        let wide = MEASURE.min(canvas.width() - 2 * sizes.corner);
+        let rows = rows.into_iter().flat_map(|row| wrapped(canvas, row, wide));
+        (rows.collect(), lead)
     }
 
-    fn below(&self) -> Vec<Row> {
+    fn below(&self, canvas: &Canvas<'_>) -> Vec<Row> {
         let sizes = self.sizes;
+        let wide = canvas.width() - 2 * sizes.corner;
+        let row = |text: String, above| Row {
+            face: Face::Body,
+            size: sizes.body,
+            text,
+            part: String::new(),
+            colour: self.colours.muted,
+            above,
+        };
         let mut rows: Vec<Row> = self
             .notes
+            .lines
             .iter()
-            .map(|note| Row {
-                face: Face::Body,
-                size: sizes.body,
-                text: note.clone(),
-                colour: self.colours.muted,
-            })
+            .flat_map(|note| wrapped(canvas, row(note.clone(), LEADING), wide))
             .collect();
-        if let Some(track) = &self.track {
-            rows.push(Row {
-                face: Face::Body,
-                size: sizes.body,
-                text: track.clone(),
-                colour: self.colours.muted,
-            });
+        let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather, &self.battery]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !parts.is_empty() {
+            let side = text::side(&self.prompt());
+            let lines = flow(canvas, (Face::Body, sizes.body), &parts, JOINT, wide);
+            for (at, line) in lines.into_iter().enumerate() {
+                let line = format!("{side}{}", text::apart(&line));
+                rows.push(row(line, if at == 0 { sizes.gap } else { LEADING }));
+            }
         }
-        if let Some(battery) = &self.battery {
-            rows.push(Row {
-                face: Face::Display,
-                size: sizes.label,
-                text: battery.clone(),
-                colour: self.colours.muted,
-            });
+        if let Some(first) = rows.first_mut() {
+            first.above = sizes.gap;
         }
-        rows.retain(|row| !row.text.is_empty());
         rows
     }
 
-    fn top(&self, canvas: &Canvas<'_>) -> i32 {
-        let sizes = self.sizes;
+    fn reach(&self, canvas: &Canvas<'_>) -> (i32, i32) {
+        let (_, line) = canvas.measure(Face::Display, self.sizes.label, "M");
+        let high = REACH.max(line);
+        let top = self.sizes.corner - air(self.sizes.label) - (high - line) / 2;
+        (top, high)
+    }
+
+    fn ceiling(&self, canvas: &Canvas<'_>) -> i32 {
         if self.powers.is_empty() {
-            return sizes.margin / 2;
+            return self.sizes.corner;
         }
-        let (_, height) = canvas.measure(Face::Display, sizes.label, "M");
-        sizes.margin / 2 + height + 3 * sizes.gap
+        let (top, high) = self.reach(canvas);
+        top + high + self.sizes.gap
     }
 
-    fn block(&self, canvas: &Canvas<'_>) -> i32 {
+    fn tall(&self, canvas: &Canvas<'_>) -> i32 {
+        canvas.measure(Face::Display, self.sizes.heading, "M").1 + 2 * self.sizes.gap
+    }
+
+    fn page(&self, canvas: &Canvas<'_>) -> Page {
         let sizes = self.sizes;
-        let rows: i32 = self
-            .rows()
-            .iter()
-            .map(|row| canvas.measure(row.face, row.size, &row.text).1 + sizes.gap)
-            .sum();
-        let (_, line) = canvas.measure(Face::Display, sizes.heading, "M");
-        let (_, small) = canvas.measure(Face::Body, sizes.body, "M");
-        let (_, tiny) = canvas.measure(Face::Display, sizes.label, "M");
-        let told: i32 = self
-            .told
-            .iter()
-            .map(|told| canvas.measure(Face::Body, sizes.body, told).1)
-            .sum();
-        rows + line + small + told + tiny + 6 * sizes.gap
+        let wide = canvas.width() - 2 * sizes.corner;
+        let (_, line) = canvas.measure(Face::Body, sizes.body, "M");
+        let (_, label) = canvas.measure(Face::Display, sizes.label, "M");
+        let lines = |text: &str| lines(canvas, (Face::Body, sizes.body), text, wide);
+        let high = |rows: &[Row]| -> i32 {
+            rows.iter()
+                .map(|row| row.above + canvas.measure(row.face, row.size, &row.text).1)
+                .sum()
+        };
+        let count = |lines: &[String]| i32::try_from(lines.len()).unwrap_or(0) * line;
+        let (rows, lead) = self.rows(canvas);
+        let below = self.below(canvas);
+        let (said, loud) = self.status().unwrap_or_default();
+        let said = lines(&said);
+        let lost = lines(&words::t("What isn't saved is lost", &[]));
+        let mut told: Vec<String> = self.told.iter().flat_map(|told| lines(told)).collect();
+        let kept = count(&lines(&self.prompt()));
+        let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
+        let mut under = if loud && !told.is_empty() { LEADING } else { 0 };
+        let last = (sizes.gap + label).max(LEADING + count(&lost));
+        let more = (count(&said) - kept).max(0) + under + count(&told) + last;
+        let asks = self.sure.is_some() && !self.away;
+        if asks {
+            under = LEADING;
+            told.splice(..0, lost);
+        }
+        let ceiling = self.ceiling(canvas);
+        let floor = canvas.height() - sizes.margin - high(&below) - more;
+        let above = rows
+            .first()
+            .filter(|row| row.face == Face::Display)
+            .map_or(0, |row| air(row.size));
+        let middle = (canvas.height() - block - above) / 2;
+        Page {
+            rows,
+            lead,
+            said,
+            loud,
+            kept,
+            under,
+            told,
+            asks,
+            below,
+            top: middle.min(floor - block).max(ceiling),
+            over: ceiling + block - floor,
+        }
     }
 
-    fn bottom(&self, canvas: &Canvas<'_>) -> i32 {
-        let sizes = self.sizes;
-        let rows: i32 = self
-            .below()
-            .iter()
-            .map(|row| canvas.measure(row.face, row.size, &row.text).1 + sizes.gap / 2)
-            .sum();
-        rows + sizes.margin
-    }
-
-    fn fit(&mut self, canvas: &Canvas<'_>) {
-        let room = canvas.height();
+    fn fit(&mut self, canvas: &Canvas<'_>) -> Page {
+        let room = f64::from(canvas.height());
         let mut fit = 1.0;
-        self.sizes = Sizes::at(fit);
-        for _ in 0..8 {
-            let needed = self.top(canvas) + self.block(canvas) + self.bottom(canvas);
-            if needed <= room || fit <= SMALLEST {
-                return;
-            }
-            fit = (fit * f64::from(room) / f64::from(needed) * 0.97).max(SMALLEST);
+        loop {
             self.sizes = Sizes::at(fit);
+            let mut page = self.page(canvas);
+            if page.over > 0 {
+                self.sizes.pause = (self.sizes.pause - page.over).max(self.sizes.pause / 2);
+                page = self.page(canvas);
+            }
+            if page.over <= 0 || fit <= SMALLEST {
+                return page;
+            }
+            fit = (fit * room / (room + f64::from(page.over)) * 0.97).max(SMALLEST);
         }
     }
 
-    fn inverted(
-        &self,
-        canvas: &mut Canvas<'_>,
-        face: Face,
-        size: u32,
-        x: i32,
-        y: i32,
-        text: &str,
-    ) -> Rect {
-        let gap = self.sizes.gap;
+    fn inverted(&self, canvas: &mut Canvas<'_>, face: Face, size: u32, x: i32, y: i32, text: &str) {
         let (width, height) = canvas.measure(face, size, text);
         let area = Rect {
-            x: x - gap / 2,
+            x: x - PAD,
             y,
-            width: width + gap,
+            width: width + 2 * PAD,
             height,
         };
         canvas.rect(area, self.colours.fg);
         canvas.text(face, size, x, y, text, self.colours.bg);
-        area
     }
 
     fn field(&self, canvas: &mut Canvas<'_>, top: i32) -> i32 {
         let sizes = self.sizes;
-        let (_, line) = canvas.measure(Face::Display, sizes.heading, "M");
-        let height = line + 2 * sizes.gap;
+        let height = self.tall(canvas);
         let width = sizes.field.min(canvas.width() - 2 * sizes.gap);
         let area = Rect {
             x: (canvas.width() - width) / 2,
@@ -688,7 +1075,19 @@ impl Screen {
         height
     }
 
-    fn labels(&self, canvas: &mut Canvas<'_>, top: i32) -> i32 {
+    fn say(&self, canvas: &mut Canvas<'_>, top: i32, text: &str, loud: bool) -> i32 {
+        let size = self.sizes.body;
+        let (width, height) = canvas.measure(Face::Body, size, text);
+        let x = (canvas.width() - width) / 2;
+        if loud {
+            self.inverted(canvas, Face::Body, size, x, top, text);
+        } else {
+            canvas.text(Face::Body, size, x, top, text, self.colours.muted);
+        }
+        height
+    }
+
+    fn labels(&self, canvas: &mut Canvas<'_>, top: i32) {
         let sizes = self.sizes;
         let mut parts: Vec<(String, bool)> = Vec::new();
         if self.settings.layout {
@@ -699,25 +1098,17 @@ impl Screen {
         if self.settings.caps_lock && self.caps {
             parts.push((words::t("CAPS LOCK", &[]), true));
         }
-        if parts.is_empty() {
-            return 0;
-        }
-        let measured: Vec<(i32, i32)> = parts
+        let measured: Vec<i32> = parts
             .iter()
-            .map(|(text, _)| canvas.measure(Face::Display, sizes.label, text))
+            .map(|(text, _)| canvas.measure(Face::Display, sizes.label, text).0)
             .collect();
-        let width: i32 = measured
+        let width = measured
             .iter()
-            .map(|(width, _)| width + 2 * sizes.gap)
+            .map(|width| width + 2 * sizes.gap)
             .sum::<i32>()
             - 2 * sizes.gap;
-        let height = measured
-            .iter()
-            .map(|(_, height)| *height)
-            .max()
-            .unwrap_or(0);
         let mut x = (canvas.width() - width) / 2;
-        for ((text, inverted), (width, _)) in parts.iter().zip(measured) {
+        for ((text, inverted), width) in parts.iter().zip(measured) {
             if *inverted {
                 self.inverted(canvas, Face::Display, sizes.label, x, top, text);
             } else {
@@ -725,102 +1116,84 @@ impl Screen {
             }
             x += width + 2 * sizes.gap;
         }
-        height
     }
 
     fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
-        let sizes = self.sizes;
+        let size = self.sizes.label;
+        let (top, high) = self.reach(canvas);
         let mut found = Vec::new();
-        let mut right = canvas.width() - sizes.margin / 2;
-        for power in self.powers.iter().rev() {
+        let mut right = canvas.width() - self.sizes.corner + grid(size);
+        for (at, power) in self.powers.iter().enumerate().rev() {
             let text = label(*power);
-            let (width, height) = canvas.measure(Face::Display, sizes.label, &text);
+            let (width, line) = canvas.measure(Face::Display, size, &text);
             let area = Rect {
-                x: right - width - 2 * sizes.gap,
-                y: sizes.margin / 2,
-                width: width + 2 * sizes.gap,
-                height: height + 2 * sizes.gap,
+                x: right - width - PAD,
+                y: top,
+                width: width + 2 * PAD,
+                height: high,
             };
-            let pressed = self
-                .pressed
-                .as_ref()
-                .is_some_and(|(at, held)| at == place && held == power);
-            let (fill, ink) = if pressed {
+            let here = |held: &Option<(Place, Power)>| {
+                held.as_ref()
+                    .is_some_and(|(at, held)| at == place && held == power)
+            };
+            let (ground, ink) = if self.chosen == Some(at) || here(&self.pressed) {
                 (self.colours.fg, self.colours.bg)
+            } else if here(&self.pointed) {
+                (self.colours.shade, self.colours.fg)
             } else {
-                (self.colours.bg, self.colours.fg)
+                (self.colours.bg, self.colours.muted)
             };
-            canvas.rect(area, fill);
-            canvas.frame(area, 2, self.colours.fg);
-            canvas.text(
-                Face::Display,
-                sizes.label,
-                area.x + sizes.gap,
-                area.y + sizes.gap,
-                &text,
-                ink,
-            );
+            canvas.rect(area, ground);
+            let y = top + (high - line) / 2;
+            canvas.text(Face::Display, size, area.x + PAD, y, &text, ink);
             found.push((area, *power));
-            right = area.x - sizes.gap;
+            right -= width + APART;
         }
         self.buttons.insert(place.clone(), found);
     }
 
     fn paint(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         canvas.fill(self.colours.bg);
-        self.fit(canvas);
-        let sizes = self.sizes;
-        let block = self.block(canvas);
-        let mut y = ((canvas.height() - block) / 2)
-            .min(canvas.height() - self.bottom(canvas) - block)
-            .max(self.top(canvas));
-        for row in self.rows() {
+        let page = self.fit(canvas);
+        let gap = self.sizes.gap;
+        let (small, muted) = (self.sizes.heading, self.colours.muted);
+        let middle = |canvas: &mut Canvas<'_>, row: &Row, y: i32| {
             let (width, height) = canvas.measure(row.face, row.size, &row.text);
-            canvas.text(
-                row.face,
-                row.size,
-                (canvas.width() - width) / 2,
-                y,
-                &row.text,
-                row.colour,
-            );
-            y += height + sizes.gap;
-        }
-        y += 2 * sizes.gap;
-        y += self.field(canvas, y) + sizes.gap;
-        if let Some((said, inverted)) = self.status() {
-            let (width, height) = canvas.measure(Face::Body, sizes.body, &said);
-            let x = (canvas.width() - width) / 2;
-            if inverted {
-                self.inverted(canvas, Face::Body, sizes.body, x, y, &said);
-            } else {
-                canvas.text(Face::Body, sizes.body, x, y, &said, self.colours.muted);
+            let more = match row.part.as_str() {
+                "" => 0,
+                part => gap + canvas.measure(row.face, small, part).0,
+            };
+            let x = (canvas.width() - width - more) / 2;
+            canvas.text(row.face, row.size, x, y, &row.text, row.colour);
+            if more > 0 {
+                let base = y + (row.size - small) as i32;
+                canvas.text(row.face, small, x + width + gap, base, &row.part, muted);
             }
-            y += height;
-        } else {
-            y += canvas.measure(Face::Body, sizes.body, "M").1;
+            height
+        };
+        let mut y = page.top;
+        for row in &page.rows {
+            y += row.above;
+            y += middle(canvas, row, y);
         }
-        for told in &self.told {
-            let (width, height) = canvas.measure(Face::Body, sizes.body, told);
-            let x = (canvas.width() - width) / 2;
-            canvas.text(Face::Body, sizes.body, x, y, told, self.colours.muted);
-            y += height;
+        y += page.lead;
+        y += self.field(canvas, y) + gap;
+        let kept = y + page.kept;
+        for said in &page.said {
+            y += self.say(canvas, y, said, page.loud);
         }
-        y += sizes.gap;
-        self.labels(canvas, y);
-        let mut bottom = canvas.height() - sizes.margin;
-        for row in self.below().iter().rev() {
-            let (width, height) = canvas.measure(row.face, row.size, &row.text);
-            bottom -= height;
-            canvas.text(
-                row.face,
-                row.size,
-                (canvas.width() - width) / 2,
-                bottom,
-                &row.text,
-                row.colour,
-            );
-            bottom -= sizes.gap / 2;
+        y = y.max(kept) + page.under;
+        for told in &page.told {
+            y += self.say(canvas, y, told, false);
+        }
+        if !page.asks {
+            self.labels(canvas, y + gap);
+        }
+        let mut bottom = canvas.height() - self.sizes.margin;
+        for row in page.below.iter().rev() {
+            bottom -= canvas.measure(row.face, row.size, &row.text).1;
+            middle(canvas, row, bottom);
+            bottom -= row.above;
         }
         self.power_buttons(place, canvas);
     }
@@ -842,11 +1215,18 @@ impl Program for Screen {
             log::error("the lock can't hear its PAM child, so it quits with the session locked");
             return Act::QUIT;
         }
+        if let Some(said) = self.said.take() {
+            feel(said, sender.clone());
+        }
+        feeds::password(sender.clone());
         if self.settings.battery {
             feeds::battery(sender.clone());
         }
         if self.settings.track {
             feeds::track(sender.clone());
+        }
+        if self.settings.weather {
+            feeds::weather(sender.clone());
         }
         if self.settings.notes != Notes::Hidden {
             feeds::notes(sender.clone(), self.settings.notes, self.started);
@@ -861,6 +1241,7 @@ impl Program for Screen {
     }
 
     fn input(&mut self, input: &Input) -> Act {
+        self.near();
         match input {
             Input::Key(key) => {
                 self.leaving = false;
@@ -876,10 +1257,13 @@ impl Program for Screen {
                 self.caps = held.caps_lock;
                 if changed { Act::REDRAW } else { Act::NONE }
             }
+            Input::Enter { place, x, y } | Input::Motion { place, x, y } => {
+                self.point(place, *x, *y)
+            }
             Input::Press { place, x, y, .. } => self.press(place, *x, *y),
             Input::Release { place, x, y, .. } => self.release(place, *x, *y),
-            Input::Leave { .. } if self.pressed.take().is_some() => Act::REDRAW,
-            _ => Act::NONE,
+            Input::Leave { .. } => self.leave(),
+            Input::Scroll { .. } => Act::NONE,
         }
     }
 
@@ -906,7 +1290,7 @@ impl Program for Screen {
             self.secret.wipe();
             self.full = false;
         }
-        let time = clock::now();
+        let time = clock::now(self.settings.half);
         let changed = time.clock != self.time.clock || time.date != self.time.date;
         let wait = time.wait;
         self.time = time;
@@ -920,36 +1304,44 @@ impl Program for Screen {
 
     fn message(&mut self, message: Message) -> Act {
         match message {
-            Message::Answer(yes) => return self.answered(yes),
+            Message::Answer(yes) => self.answered(yes),
+            Message::Finger(finger) => self.finger(finger),
             Message::Told(line) => {
                 if !self.pending || line.is_empty() || self.told.len() >= pam::MESSAGES {
                     return Act::NONE;
                 }
                 self.told.push(line);
+                Act::REDRAW
             }
             Message::Late(asked) if self.pending && asked == self.asked => {
                 log::error(format_args!(
                     "PAM didn't answer in {} s, so the lock quits with the session locked",
                     PATIENCE.as_secs()
                 ));
-                return Act::QUIT;
+                Act::QUIT
             }
-            Message::Late(_) => return Act::NONE,
-            Message::Gone if self.unlocking => return Act::NONE,
+            Message::Late(_) => Act::NONE,
+            Message::Gone if self.unlocking => Act::NONE,
             Message::Gone => {
                 log::error("the PAM child ended, so the lock quits with the session locked");
-                return Act::QUIT;
+                Act::QUIT
             }
-            Message::Battery(line) => self.battery = line,
-            Message::Track(line) => self.track = line,
-            Message::Notes(lines) => self.notes = lines,
-            Message::Layout(line) => self.layout = line,
-            Message::Powers(found) => self.powers = found,
+            Message::Battery(line) => put(&mut self.battery, line),
+            Message::Track(line) => put(&mut self.track, line),
+            Message::Weather(line) => put(&mut self.weather, line),
+            Message::Notes(notes) => put(&mut self.notes, notes),
+            Message::Layout(line) => put(&mut self.layout, line),
+            Message::Powers(found) => put(&mut self.powers, found),
+            Message::Bare(bare) => {
+                self.bare = bare;
+                Act::NONE
+            }
         }
-        Act::REDRAW
     }
 
     fn locked(&mut self) -> Act {
+        self.covered = true;
+        self.near();
         if !self.unlocking {
             if let Some(state) = &self.shared.state {
                 if let Err(error) = state.take(state::LOCKED) {
@@ -973,6 +1365,7 @@ fn serve(wiring: Wiring) -> i32 {
     let Wiring {
         request,
         answer,
+        finger,
         status,
         ready,
         state,
@@ -987,6 +1380,7 @@ fn serve(wiring: Wiring) -> i32 {
         }),
         ready: Mutex::new(Some(ready)),
         state,
+        touched: AtomicBool::new(false),
     });
     let keeper = Arc::clone(&shared);
     if let Err(error) = thread::Builder::new()
@@ -995,7 +1389,7 @@ fn serve(wiring: Wiring) -> i32 {
     {
         log::warn(format_args!("the lock can't watch its guard: {error}"));
     }
-    let screen = match Screen::new(Arc::clone(&shared), request, answer) {
+    let screen = match Screen::new(Arc::clone(&shared), request, answer, finger) {
         Ok(screen) => screen,
         Err(error) => {
             log::error(format_args!("the lock can't start: {error}"));
@@ -1014,6 +1408,10 @@ fn serve(wiring: Wiring) -> i32 {
             kept.unlocked = true;
             if let Some(mut status) = kept.status.take() {
                 let _ = status.write_all(b"u");
+            }
+            drop(kept);
+            if shared.touched.load(Ordering::Relaxed) {
+                feeds::screens_on();
             }
             log::info("the session is unlocked");
             0

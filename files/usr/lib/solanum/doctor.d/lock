@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+usage() {
+  echo "usage: lock" >&2
+  exit 1
+}
+
+say() {
+  local IFS=$'\t'
+  printf '%s\n' "$*"
+}
+
+password() {
+  local name state
+  name="$(id -un)"
+  if [[ -e /etc/nologin ]]; then
+    say password desktop fail "Nobody but root can unlock the screen or log in while /etc/nologin is there" "sudo rm /etc/nologin"
+    return
+  fi
+  state="$(LC_ALL=C passwd -S 2>/dev/null | cut -d ' ' -f 2)" || return 0
+  case "$state" in
+    P) say password desktop pass "Your password opens the lock screen" ;;
+    L) say password desktop fail "Your account's password is locked, so nothing you type opens the lock screen" "sudo passwd $name sets a new one" ;;
+    NP) say password desktop warn "Your account has no password, so anyone opens the lock screen with Enter" "passwd sets one" ;;
+  esac
+}
+
+times() {
+  case "$1" in
+    1) echo once ;;
+    2) echo twice ;;
+    *) echo "$1 times" ;;
+  esac
+}
+
+ended() {
+  local said open kept
+  said="$(timeout 5 journalctl -b -q -o cat -t solanum-lock _UID="$UID" 2>/dev/null)" || true
+  open="$(grep -cE "swaylock (didn't lock the session|can't start either)" <<<"$said")" || true
+  kept="$(grep -cE "swaylock (takes over|locks instead)|the lock can't start(:| its)" <<<"$said")" || true
+  if ((open)); then
+    say ended desktop fail "The screen couldn't be locked, $(times "$open") since the start" "journalctl -b -t solanum-lock says why"
+  elif ((kept)); then
+    say ended desktop warn "The lock screen broke $(times "$kept") since the start, and swaylock locked the screen in its place" "journalctl -b -t solanum-lock says why"
+  fi
+}
+
+login() {
+  local manager start
+  manager="$(LC_ALL=C timeout 3 systemctl show --property=Id --value display-manager.service 2>/dev/null)" || return 0
+  start="$(LC_ALL=C timeout 3 systemctl get-default 2>/dev/null)" || return 0
+  if [[ $manager == display-manager.service ]]; then
+    say login desktop warn "No login screen is set up to start" "sudo dpkg-reconfigure sddm"
+  elif [[ $start != graphical.target ]]; then
+    say login desktop skip "This computer starts on a console, without the login screen" "sudo systemctl set-default graphical.target starts with it"
+  elif [[ $manager != sddm.service ]]; then
+    say login desktop skip "The login screen is ${manager%.service}'s, not Solanum's" "sudo dpkg-reconfigure sddm changes it"
+  else
+    theme
+  fi
+}
+
+theme() {
+  local file found name="" from=""
+  for file in /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+    [[ -r $file ]] || continue
+    found="$(sed -nE '/^\[Theme\]/,/^\[/s/^Current[[:space:]]*=[[:space:]]*//p' "$file" | tail -n 1 | tr -d '[:cntrl:]')"
+    [[ -n $found ]] || continue
+    name="$found"
+    from="$file"
+  done
+  case "$name" in
+    "") ;;
+    solanum) say login desktop pass "The login screen is Solanum's" ;;
+    *) say login desktop skip "The login screen has the theme $name, which $from chooses" "Current=solanum in that file brings Solanum's back" ;;
+  esac
+}
+
+layout() {
+  awk '
+    $1 == "input" { who = $2; gsub(/"/, "", who); $1 = $2 = ""; $0 = $0 }
+    $1 == "{" { $1 = ""; $0 = $0 }
+    $1 == "xkb_layout" && (who == "*" || who == "type:keyboard") { gsub(/"/, "", $2); found = $2 }
+    END { print found }' "$1"
+}
+
+keyboard() {
+  local file found mine="" from="" theirs
+  for file in "$HOME"/.config/solanum/sway/*.conf; do
+    found="$(layout "$file" | tr -d '[:cntrl:]')"
+    [[ -n $found ]] || continue
+    mine="$found"
+    from="${file/#"$HOME"/\~}"
+  done
+  theirs="$(env -u XKB_DEFAULT_LAYOUT sh -c ". /usr/share/solanum/desktop/keyboard.sh && echo \"\${XKB_DEFAULT_LAYOUT:-us}\"")" || return 0
+  [[ -n $mine && ${mine%%,*} != "${theirs%%,*}" ]] || return 0
+  say keyboard desktop warn "Your password may be typed wrong as you log in: the login screen's layout is $theirs, and your desktop's is $mine, from $from" \
+    "Choose $mine in Settings' Keyboard page, which sets both, and take it out of $from"
+}
+
+case "${1:-}" in
+  "")
+    password
+    ended
+    login
+    keyboard
+    ;;
+  *) usage ;;
+esac

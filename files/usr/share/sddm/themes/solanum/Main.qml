@@ -1,66 +1,253 @@
 import QtQuick
 import QtQuick.Controls
+import "alphabets.js" as Alphabets
 
 Rectangle {
   id: root
 
   readonly property bool contrast: chosen.contrast
   readonly property real textScale: chosen.larger ? 1.5 : 1
-  readonly property real keyScale: Math.max(0.5, Math.min(textScale, (height - size(320)) / 276))
+  readonly property real snug: Math.min(1, height / 720)
   readonly property color background: config.background || "#000000"
   readonly property color foreground: config.foreground || "#FFFFFF"
   readonly property color muted: contrast ? root.foreground : config.muted || "#A3A3A3"
   readonly property color panel: contrast ? root.background : config.panel || "#0E0E0E"
   readonly property color line: contrast ? root.foreground : config.line || "#2E2E2E"
+  readonly property color shade: config.dim || "#1A1A1A"
   readonly property string fontFamily: config.body || "IBM Plex Sans"
   readonly property string codeFamily: config.code || "JetBrains Mono"
   readonly property string displayFamily: config.display || "Departure Mono"
-  readonly property string timeFormat: config.clock === "12h" ? "h:mm AP" : "HH:mm"
+  readonly property bool half: config.clock === "12h"
   property int userIndex: userModel.lastIndex >= 0 ? userModel.lastIndex : 0
   readonly property var currentUser: users.count > 0 ? users.itemAt(Math.min(userIndex, users.count - 1)) : null
   readonly property bool typed: config.login === "name"
   readonly property string userName: typed ? typedName.text.trim() : currentUser ? currentUser.login : userModel.lastUser
   property int solanumSession: -1
   readonly property int sessionIndex: !userModel.lastUser && solanumSession >= 0 ? solanumSession : Math.max(sessionModel.lastIndex, 0)
-  readonly property var layout: keyboard.layouts && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
+  readonly property var layout: keyboard.layouts && keyboard.layouts.length > 1 && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
+  readonly property bool capsLock: keyboard.capsLock || capitals
+  property bool capitals: false
+  property string alphabet: ""
+  property bool checking: false
   property bool failed: false
-  property int tries: 0
+  property string sure: ""
   property date now: new Date()
 
   width: 1920
   height: 1080
   color: root.background
+  Keys.onPressed: event => {
+    if (event.key === Qt.Key_CapsLock && !event.isAutoRepeat)
+      capitals = !capitals;
+    root.heard(event);
+    root.strayed(event);
+  }
 
   function size(pixels) {
     return Math.round(pixels * root.textScale);
   }
 
+  function pixel(pixels) {
+    return Math.max(1, Math.round(pixels * root.textScale / 11)) * 11;
+  }
+
+  function tall(pixels) {
+    return root.pixel(pixels) / 11 * 14;
+  }
+
+  function margin(pixels) {
+    return Math.round(pixels * root.textScale * root.snug);
+  }
+
+  function edge(held) {
+    return held && root.contrast ? 4 : 2;
+  }
+
+  function folded(name) {
+    const room = Math.min(root.size(528), root.width - 2 * root.size(28));
+    let least = name.length;
+    let best = name;
+    if (least <= room / root.pixel(22) * 11 / 7)
+      return name;
+    for (let at = name.indexOf(" "); at >= 0; at = name.indexOf(" ", at + 1)) {
+      const longest = Math.max(at, name.length - at - 1);
+      if (longest <= least) {
+        least = longest;
+        best = name.slice(0, at) + "\n" + name.slice(at + 1);
+      }
+    }
+    return best;
+  }
+
   function hint() {
-    if (access.focused)
-      return "Enter to turn it on or off · Up and Down to move · Esc to close";
+    if (access.activeFocus)
+      return "Enter to turn it on or off  ·  Up and Down to move  ·  Esc to close";
     if (button.activeFocus)
-      return "Enter for larger text, high contrast or a keyboard · Tab to go on";
+      return "Enter for larger text, high contrast or a keyboard  ·  Esc for the password";
     if (typedName.activeFocus)
       return "Enter or Tab for the password";
-    if (!password.activeFocus)
-      return "Enter to press · Left and Right to move · Tab to go back";
-    return "Enter to log in" + (typed ? " · Shift+Tab for the name" : users.count > 1 ? " · F1 for the next account" : "") + " · Tab for accessibility, sleep, restart or shut down";
+    if (words.shown().some(word => word.activeFocus))
+      return "Enter to press  ·  Left and Right to move  ·  Esc for the password";
+    return typed ? "Shift+Tab for the name" : users.count > 1 ? "F1 for the next account" : "";
+  }
+
+  function heard(event) {
+    const letter = event.text;
+    const named = Alphabets.named(letter);
+    const cased = named !== "Georgian" && letter.toLowerCase() !== letter.toUpperCase();
+    if (letter.length === 1 && cased)
+      capitals = (letter === letter.toUpperCase()) !== Boolean(event.modifiers & Qt.ShiftModifier);
+    if (cased || named)
+      alphabet = named;
+  }
+
+  function strayed(event) {
+    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier) || !/^[^\x00-\x20\x7f]/.test(event.text))
+      return;
+    const entry = root.entry();
+    entry.forceActiveFocus();
+    entry.insert(entry.cursorPosition, event.text);
+    root.edited();
   }
 
   function login() {
+    const asked = sure !== "";
+    root.edited();
+    if (checking || asked && !password.text)
+      return;
+    const secret = password.text;
+    password.text = "";
+    checking = true;
+    patience.restart();
+    sddm.login(root.userName, secret, root.sessionIndex);
+  }
+
+  function hasty(action) {
+    return think.running && sure !== "" && sure === action;
+  }
+
+  function press(action) {
+    if (hasty(action))
+      return;
+    if (action !== "suspend" && sure !== action) {
+      sure = action;
+      think.restart();
+      return;
+    }
+    sure = "";
+    sddm[action]();
+  }
+
+  function edited() {
     failed = false;
-    sddm.login(root.userName, password.text, root.sessionIndex);
+    sure = "";
+  }
+
+  function entry() {
+    return typedName.activeFocus || typed && !typedName.text && !password.activeFocus ? typedName : password;
+  }
+
+  function back() {
+    sure = "";
+    root.entry().forceActiveFocus();
   }
 
   function nextUser() {
-    if (typed || users.count < 2)
+    if (typed || checking || users.count < 2)
       return;
     userIndex = (Math.min(userIndex, users.count - 1) + 1) % users.count;
-    failed = false;
-    tries = 0;
     password.text = "";
-    password.forceActiveFocus();
+    root.edited();
+    root.back();
+  }
+
+  component Display: Text {
+    property int size: 22
+
+    color: root.foreground
+    font.family: root.displayFamily
+    font.pixelSize: root.pixel(size)
+    font.hintingPreference: Font.PreferFullHinting
+    textFormat: Text.PlainText
+    renderType: Text.NativeRendering
+    antialiasing: false
+  }
+
+  component Body: Text {
+    color: root.muted
+    font.family: root.fontFamily
+    font.pixelSize: root.size(16)
+    horizontalAlignment: Text.AlignHCenter
+    textFormat: Text.PlainText
+    wrapMode: Text.WordWrap
+    renderType: Text.NativeRendering
+  }
+
+  component Plate: Rectangle {
+    z: -1
+    anchors.fill: parent
+    anchors.leftMargin: -root.size(8)
+    anchors.rightMargin: -root.size(8)
+    color: root.foreground
+  }
+
+  component Word: Rectangle {
+    id: word
+
+    property string label
+    property string action
+    property bool open: false
+    readonly property bool held: activeFocus || point.containsPress
+    readonly property bool near: open || point.containsMouse
+
+    signal hit
+
+    onHit: action && root.press(action)
+    width: letters.width + 2 * root.size(8)
+    height: Math.max(root.size(28), letters.height)
+    color: held ? root.foreground : near ? root.shade : "transparent"
+    onActiveFocusChanged: {
+      root.sure = "";
+      access.open = access.open && !(activeFocus && word !== button);
+    }
+    Keys.onLeftPressed: words.step(word, -1)
+    Keys.onRightPressed: words.step(word, 1)
+    Keys.onTabPressed: words.step(word, 1) || root.back()
+    Keys.onBacktabPressed: words.step(word, -1) || root.back()
+    Keys.onReturnPressed: event => event.isAutoRepeat || hit()
+    Keys.onEnterPressed: event => event.isAutoRepeat || hit()
+    Keys.onSpacePressed: event => event.isAutoRepeat || hit()
+    Keys.onEscapePressed: access.open ? access.close() : root.back()
+
+    Display {
+      id: letters
+
+      anchors.centerIn: parent
+      size: 11
+      text: word.label.toUpperCase()
+      color: word.held ? root.background : word.near ? root.foreground : root.muted
+    }
+
+    MouseArea {
+      id: point
+
+      property bool soon: false
+
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onPressed: soon = root.hasty(word.action)
+      onClicked: {
+        if (soon)
+          return;
+        const shut = access.open && word === button;
+        if (access.open)
+          root.back();
+        if (!shut)
+          word.hit();
+      }
+    }
   }
 
   QtObject {
@@ -95,10 +282,8 @@ Rectangle {
     target: sddm
 
     function onLoginFailed() {
+      root.checking = false;
       root.failed = true;
-      root.tries += 1;
-      password.text = "";
-      password.forceActiveFocus();
     }
   }
 
@@ -107,6 +292,19 @@ Rectangle {
     running: true
     repeat: true
     onTriggered: root.now = new Date()
+  }
+
+  Timer {
+    id: think
+
+    interval: 500
+  }
+
+  Timer {
+    id: patience
+
+    interval: 30000
+    onTriggered: root.checking = false
   }
 
   Repeater {
@@ -149,91 +347,71 @@ Rectangle {
     asynchronous: true
   }
 
+  MouseArea {
+    anchors.fill: parent
+    onPressed: root.back()
+  }
+
   Column {
     id: middle
 
-    readonly property real floor: power.y - root.size(8)
-    readonly property real room: floor - root.size(16) - date.height - rest.height - 3 * spacing
-    readonly property real gap: Math.max(0, Math.min(root.size(56), room - root.size(132) * 1.4))
-    readonly property int clockSize: Math.max(11, Math.min(root.size(132), Math.floor((room - gap) / 1.4 / 11) * 11))
+    readonly property real ceiling: words.y + words.height + root.size(11)
+    readonly property real floor: (keys.visible ? keys.y : hintLine.y) - 2 * root.size(11) - root.tall(11)
+    readonly property real spare: floor - ceiling - who.height - root.tall(22)
+    readonly property bool whole: spare >= root.tall(88) + root.size(66)
+    readonly property int clockSize: Math.max(11, Math.min(root.pixel(88), Math.floor((spare - root.size(33)) / 14) * 11))
+    readonly property bool timed: keys.visible ? whole : clockSize >= root.pixel(22)
+    readonly property bool dated: keys.visible ? whole : spare >= root.size(33)
+    readonly property real air: (timed ? clockSize : dated ? root.pixel(22) : 0) / 11 * 3
 
     objectName: "middle"
     anchors.horizontalCenter: parent.horizontalCenter
-    y: keys.visible ? Math.max(root.size(16), keys.y - height - root.size(24)) : Math.max(root.size(16), Math.min((parent.height - height) / 2 - root.size(40), floor - height))
-    spacing: root.size(14)
-
-    Text {
-      objectName: "clock"
-      anchors.horizontalCenter: parent.horizontalCenter
-      visible: !keys.visible && middle.room >= 44
-      text: Qt.formatTime(root.now, root.timeFormat)
-      color: root.foreground
-      font.family: root.displayFamily
-      font.pixelSize: middle.clockSize
+    y: {
+      const edges = keys.visible ? ceiling + floor : parent.height;
+      return Math.floor(Math.max(ceiling, Math.min((edges - height - air) / 2, floor - height)));
     }
+    spacing: Math.max(root.size(33), Math.min(root.size(66), spare - (timed ? clock.height : 0)))
 
-    Text {
-      id: date
-
+    Column {
       anchors.horizontalCenter: parent.horizontalCenter
-      visible: !keys.visible
-      text: Qt.formatDate(root.now, "dddd, d MMMM")
-      color: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: root.size(26)
-    }
+      visible: middle.timed || middle.dated
 
-    Item {
-      width: 1
-      height: middle.gap
-      visible: !keys.visible && middle.gap > 0
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: middle.timed
+        spacing: root.size(11)
+
+        Display {
+          id: clock
+
+          objectName: "clock"
+          text: Qt.formatTime(root.now, root.half ? "h:mm AP" : "HH:mm").split(" ")[0]
+          font.pixelSize: middle.clockSize
+        }
+
+        Display {
+          objectName: "part"
+          anchors.baseline: clock.baseline
+          visible: root.half
+          text: Qt.formatTime(root.now, "AP")
+          color: root.muted
+        }
+      }
+
+      Display {
+        objectName: "date"
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: middle.dated
+        text: Qt.formatDate(root.now, "dddd d MMMM")
+        color: root.muted
+      }
     }
 
     Column {
-      id: rest
+      id: who
 
       anchors.horizontalCenter: parent.horizontalCenter
-      spacing: root.size(14)
-
-      Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        visible: root.typed
-        width: root.size(320)
-        height: root.size(44)
-        color: root.panel
-        border.color: typedName.activeFocus ? root.foreground : root.line
-        border.width: 2
-
-        TextField {
-          id: typedName
-
-          objectName: "name"
-          anchors.fill: parent
-          anchors.margins: 2
-          horizontalAlignment: TextInput.AlignHCenter
-          inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-          color: root.foreground
-          font.family: root.codeFamily
-          font.pixelSize: root.size(18)
-          background: Item {}
-          onTextEdited: root.failed = false
-          onAccepted: password.forceActiveFocus()
-          Keys.onTabPressed: password.forceActiveFocus()
-          Component.onCompleted: {
-            if (root.typed)
-              forceActiveFocus();
-          }
-        }
-
-        Text {
-          anchors.centerIn: parent
-          visible: typedName.text === ""
-          text: "Name"
-          color: root.muted
-          font.family: root.codeFamily
-          font.pixelSize: root.size(18)
-        }
-      }
+      spacing: root.size(11)
 
       Image {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -247,23 +425,22 @@ Rectangle {
         sourceSize.height: height * 2
       }
 
-      Text {
+      Display {
         anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(implicitWidth, root.width - 2 * root.size(28))
         visible: !root.typed
-        text: root.currentUser ? root.currentUser.shown : root.userName
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(18)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+        text: root.folded(root.currentUser ? root.currentUser.shown : root.userName)
 
-        Text {
+        Body {
           anchors.left: parent.right
-          anchors.leftMargin: 16
+          anchors.leftMargin: root.size(22)
           anchors.baseline: parent.baseline
           visible: users.count > 1
           text: Math.min(root.userIndex, users.count - 1) + 1 + " of " + users.count
-          color: root.muted
-          font.family: root.fontFamily
-          font.pixelSize: root.size(16)
         }
 
         MouseArea {
@@ -276,326 +453,397 @@ Rectangle {
 
       Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
-        width: root.size(320)
-        height: root.size(56)
-        color: root.failed ? root.foreground : root.panel
-        border.color: root.failed || password.activeFocus ? root.foreground : root.line
-        border.width: 2
+        visible: root.typed
+        width: field.width
+        height: root.size(50)
+        color: root.background
+        border.color: typedName.activeFocus ? root.foreground : root.line
+        border.width: root.edge(typedName.activeFocus)
+
+        TextField {
+          id: typedName
+
+          objectName: "name"
+          anchors.fill: parent
+          anchors.leftMargin: root.size(11)
+          anchors.rightMargin: root.size(11)
+          verticalAlignment: TextInput.AlignVCenter
+          inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+          color: root.foreground
+          font.family: root.codeFamily
+          font.pixelSize: root.size(16)
+          renderType: TextInput.NativeRendering
+          padding: 0
+          background: Item {}
+          onActiveFocusChanged: access.open = access.open && !activeFocus
+          onTextEdited: root.edited()
+          onAccepted: password.forceActiveFocus()
+          Keys.onPressed: event => root.heard(event)
+          Keys.onTabPressed: password.forceActiveFocus()
+          Component.onCompleted: {
+            if (root.typed)
+              forceActiveFocus();
+          }
+        }
+
+        Text {
+          anchors.left: parent.left
+          anchors.leftMargin: root.size(11)
+          anchors.verticalCenter: parent.verticalCenter
+          visible: typedName.text === ""
+          text: "Name"
+          color: root.muted
+          font.family: root.codeFamily
+          font.pixelSize: root.size(16)
+          renderType: Text.NativeRendering
+        }
+      }
+
+      Rectangle {
+        id: field
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(root.size(352), root.width - 2 * root.size(11))
+        height: root.size(50)
+        color: root.background
+        border.color: password.activeFocus ? root.foreground : root.line
+        border.width: root.edge(password.activeFocus)
 
         TextField {
           id: password
 
           objectName: "password"
           anchors.fill: parent
-          anchors.margins: 2
           focus: true
           echoMode: TextInput.Password
-          passwordCharacter: "•"
-          horizontalAlignment: TextInput.AlignHCenter
-          cursorVisible: activeFocus && text !== ""
-          color: root.failed ? root.background : root.foreground
+          cursorVisible: false
+          color: "transparent"
+          selectionColor: "transparent"
+          selectedTextColor: "transparent"
           font.family: root.codeFamily
-          font.pixelSize: root.size(20)
+          font.pixelSize: root.size(16)
+          renderType: TextInput.NativeRendering
           background: Item {}
-          onTextEdited: root.failed = false
+          cursorDelegate: Item {}
+          onActiveFocusChanged: access.open = access.open && !activeFocus
+          onTextEdited: root.edited()
           onAccepted: root.login()
-          Keys.onEscapePressed: text = ""
+          Keys.onPressed: event => root.heard(event)
+          Keys.onEscapePressed: {
+            text = "";
+            root.edited();
+          }
           Keys.onTabPressed: button.forceActiveFocus()
-          Keys.onBacktabPressed: root.typed ? typedName.forceActiveFocus() : power.step(actions.count, -1)
+          Keys.onBacktabPressed: root.typed ? typedName.forceActiveFocus() : words.shown().pop().forceActiveFocus()
         }
 
-        Text {
-          anchors.centerIn: parent
-          visible: password.text === ""
-          text: "Password"
-          color: root.failed ? root.background : root.muted
-          font.family: root.codeFamily
-          font.pixelSize: root.size(20)
+        Row {
+          objectName: "dots"
+          anchors.left: parent.left
+          anchors.leftMargin: root.size(11)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: root.size(8)
+
+          Repeater {
+            model: Math.max(0, Math.min(password.length, Math.floor((field.width - root.size(22)) / root.size(16))))
+
+            Rectangle {
+              width: root.size(8)
+              height: root.size(8)
+              color: root.foreground
+            }
+          }
         }
       }
 
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: root.layoutName ? "Keyboard: " + root.layoutName : " "
-        color: root.muted
-        font.family: root.fontFamily
-        font.pixelSize: root.size(16)
-      }
+      Body {
+        readonly property bool loud: root.failed || root.sure !== ""
 
-      Text {
+        objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(implicitWidth, root.size(320))
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        text: [root.failed ? "Wrong password · try " + root.tries : "", keyboard.capsLock ? "Caps Lock is on" : ""].filter(Boolean).join(" · ") || " "
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: root.size(16)
+        width: Math.min(implicitWidth, root.width - 2 * root.size(28))
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        color: loud ? root.background : root.muted
+
+        Plate {
+          visible: parent.loud
+        }
       }
     }
   }
 
-  Text {
+  Body {
+    id: lost
+
+    objectName: "lost"
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.top: middle.bottom
+    topPadding: root.size(4)
+    visible: root.sure !== ""
+    text: "What isn't saved is lost"
+  }
+
+  Row {
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.top: middle.bottom
+    anchors.topMargin: root.size(11)
+    spacing: root.size(22)
+    visible: !lost.visible
+
+    Display {
+      objectName: "layout"
+      visible: text !== ""
+      size: 11
+      text: (root.layoutName || root.alphabet).toUpperCase()
+      color: root.muted
+    }
+
+    Display {
+      objectName: "caps"
+      visible: root.capsLock
+      size: 11
+      text: "CAPS LOCK"
+      color: root.background
+
+      Plate {}
+    }
+  }
+
+  Body {
     id: hintLine
 
     objectName: "hint"
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
-    anchors.bottomMargin: 16
-    width: Math.min(implicitWidth, parent.width - 64)
-    horizontalAlignment: Text.AlignHCenter
-    wrapMode: Text.WordWrap
+    anchors.bottomMargin: root.margin(44)
+    width: Math.min(implicitWidth, parent.width - 2 * root.size(28))
+    visible: !keys.visible || !keys.tight
     text: root.hint()
-    color: root.muted
-    font.family: root.fontFamily
-    font.pixelSize: root.size(14)
-  }
-
-  Row {
-    id: power
-
-    anchors.right: parent.right
-    anchors.bottom: hintLine.top
-    anchors.rightMargin: 32
-    anchors.bottomMargin: 8
-    spacing: 8
-
-    function step(from, delta) {
-      for (let at = from + delta; at >= 0 && at < actions.count; at += delta) {
-        if (actions.itemAt(at).visible) {
-          actions.itemAt(at).forceActiveFocus();
-          return;
-        }
-      }
-    }
-
-    Repeater {
-      id: actions
-
-      model: [[sddm.canSuspend, "suspend", "Sleep"], [sddm.canReboot, "reboot", "Restart"], [sddm.canPowerOff, "powerOff", "Shut down"]]
-
-      Rectangle {
-        id: action
-
-        required property var modelData
-        required property int index
-        readonly property bool lit: activeFocus || hover.containsMouse
-
-        visible: modelData[0]
-        width: word.implicitWidth + root.size(32)
-        height: word.implicitHeight + root.size(16)
-        color: lit ? root.foreground : root.background
-        border.color: root.foreground
-        border.width: 2
-        Keys.onLeftPressed: power.step(index, -1)
-        Keys.onRightPressed: power.step(index, 1)
-        Keys.onReturnPressed: press()
-        Keys.onEnterPressed: press()
-        Keys.onSpacePressed: press()
-        Keys.onTabPressed: password.forceActiveFocus()
-        Keys.onBacktabPressed: button.forceActiveFocus()
-        Keys.onEscapePressed: password.forceActiveFocus()
-
-        function press() {
-          sddm[modelData[1]]();
-        }
-
-        Text {
-          id: word
-
-          anchors.centerIn: parent
-          text: action.modelData[2].toUpperCase()
-          color: action.lit ? root.background : root.foreground
-          font.family: root.displayFamily
-          font.pixelSize: root.size(11)
-          font.letterSpacing: root.size(11) * 0.08
-        }
-
-        MouseArea {
-          id: hover
-
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: action.press()
-        }
-      }
-    }
   }
 
   Keyboard {
     id: keys
 
+    readonly property real taken: middle.ceiling + who.height + 3 * root.size(11) + root.tall(11)
+    readonly property bool tight: hintLine.y - root.size(22) - taken < wholeHeight * root.textScale
+    readonly property real foot: tight ? root.height - root.margin(44) : hintLine.y - root.size(22)
+
     objectName: "keys"
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.bottom: power.top
-    anchors.bottomMargin: root.size(8)
+    y: foot - height
     visible: chosen.keyboard
-    target: password
+    target: root.entry()
     ink: root.foreground
     paper: root.background
     panel: root.panel
     line: root.line
     family: root.displayFamily
-    factor: root.keyScale
-    onTyped: root.failed = false
-    onEntered: root.login()
+    factor: Math.max(0.5, Math.min(root.textScale, (foot - taken) / wholeHeight, (root.width - 2 * root.size(8)) / wholeWidth))
+    onTyped: root.edited()
+    onEntered: target === typedName ? password.forceActiveFocus() : root.login()
   }
 
-  Column {
+  Row {
+    id: words
+
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.rightMargin: root.margin(28) - root.size(8) - root.pixel(11) / 11
+    anchors.topMargin: Math.floor(root.margin(28) - root.pixel(11) / 11 * 3 - (height - root.tall(11)) / 2)
+    spacing: root.size(8)
+
+    function shown() {
+      return Array.from(children).filter(word => word.visible);
+    }
+
+    function step(from, delta) {
+      const all = shown();
+      const next = all[all.indexOf(from) + delta];
+      if (next)
+        next.forceActiveFocus();
+      return next !== undefined;
+    }
+
+    Word {
+      id: button
+
+      objectName: "access"
+      label: "Accessibility"
+      open: access.open
+      onHit: access.open ? access.close() : access.show(0)
+      Keys.onDownPressed: access.show(0)
+    }
+
+    Word {
+      label: "Sleep"
+      action: "suspend"
+      visible: sddm.canSuspend
+    }
+
+    Word {
+      label: "Restart"
+      action: "reboot"
+      visible: sddm.canReboot
+    }
+
+    Word {
+      label: "Shut down"
+      action: "powerOff"
+      visible: sddm.canPowerOff
+    }
+  }
+
+  Rectangle {
+    objectName: "tab"
+    anchors.right: words.left
+    anchors.rightMargin: root.size(4)
+    anchors.verticalCenter: words.verticalCenter
+    width: tab.width + 2 * root.size(4)
+    height: Math.max(root.size(20), tab.height)
+    visible: x >= root.size(4)
+    color: "transparent"
+    border.color: root.muted
+
+    Display {
+      id: tab
+
+      anchors.centerIn: parent
+      size: 11
+      text: "TAB"
+    }
+  }
+
+  FocusScope {
     id: access
 
     property bool open: false
-    readonly property bool focused: panel.activeFocus
 
-    anchors.left: parent.left
-    anchors.bottom: hintLine.top
-    anchors.leftMargin: 32
-    anchors.bottomMargin: 8
-    spacing: 8
+    anchors.right: words.right
+    anchors.top: words.bottom
+    anchors.topMargin: root.size(8)
+    width: Math.max(words.width, root.size(260))
+    height: list.height + 4
+    visible: open
 
     function show(at) {
-      const shown = Math.max(0, Math.min(at, choices.count - 1));
-      choices.itemAt(shown).forceActiveFocus();
+      open = true;
+      choices.itemAt(Math.min(at, choices.count - 1)).forceActiveFocus();
     }
 
     function close() {
-      open = false;
       button.forceActiveFocus();
-    }
-
-    FocusScope {
-      id: panel
-
-      visible: access.open
-      width: list.width
-      height: list.height
-
-      Column {
-        id: list
-
-        spacing: 8
-
-        Repeater {
-          id: choices
-
-          model: [["larger", "Larger text"], ["contrast", "High contrast"], ["keyboard", "Keyboard"]]
-
-          Rectangle {
-            id: choice
-
-            required property var modelData
-            required property int index
-            readonly property bool on: chosen[modelData[0]]
-
-            objectName: modelData[0]
-            width: Math.min(root.size(260), (root.width - root.size(320)) / 2 - 48)
-            height: root.size(44)
-            color: on ? root.foreground : root.panel
-            border.color: root.foreground
-            border.width: activeFocus ? 2 : 0
-            Keys.onUpPressed: access.show(index - 1)
-            Keys.onDownPressed: index === choices.count - 1 ? button.forceActiveFocus() : access.show(index + 1)
-            Keys.onReturnPressed: press()
-            Keys.onEnterPressed: press()
-            Keys.onSpacePressed: press()
-            Keys.onEscapePressed: access.close()
-            Keys.onTabPressed: power.step(-1, 1)
-            Keys.onBacktabPressed: password.forceActiveFocus()
-
-            function press() {
-              const name = modelData[0];
-              chosen[name] = !chosen[name];
-              if (!memory.item)
-                return;
-              memory.item[name] = chosen[name];
-              memory.item.setValue(name, chosen[name]);
-              memory.item.sync();
-            }
-
-            Text {
-              anchors.left: parent.left
-              anchors.leftMargin: 16
-              anchors.verticalCenter: parent.verticalCenter
-              text: choice.modelData[1]
-              color: choice.on ? root.background : root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: root.size(16)
-            }
-
-            Text {
-              anchors.right: parent.right
-              anchors.rightMargin: 16
-              anchors.verticalCenter: parent.verticalCenter
-              text: choice.on ? "On" : "Off"
-              color: choice.on ? root.background : root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: root.size(14)
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: choice.press()
-            }
-          }
-        }
-
-        Text {
-          objectName: "notKept"
-          visible: !memory.item
-          text: "Only until you log in"
-          color: root.muted
-          font.family: root.fontFamily
-          font.pixelSize: root.size(14)
-        }
-      }
+      open = false;
     }
 
     Rectangle {
-      id: button
-
-      readonly property bool lit: activeFocus || hovered.containsMouse || access.open
-
-      objectName: "access"
-      width: label.implicitWidth + root.size(32)
-      height: label.implicitHeight + root.size(16)
-      color: lit ? root.foreground : root.background
+      anchors.fill: parent
+      color: root.background
       border.color: root.foreground
       border.width: 2
-      Keys.onReturnPressed: press()
-      Keys.onEnterPressed: press()
-      Keys.onSpacePressed: press()
-      Keys.onUpPressed: access.open ? access.show(choices.count - 1) : press()
-      Keys.onTabPressed: power.step(-1, 1)
-      Keys.onBacktabPressed: password.forceActiveFocus()
-      Keys.onEscapePressed: access.open ? access.close() : password.forceActiveFocus()
+    }
 
-      function press() {
-        access.open = !access.open;
-        if (access.open)
-          access.show(0);
+    Column {
+      id: list
+
+      x: 2
+      y: 2
+      width: parent.width - 4
+
+      Repeater {
+        id: choices
+
+        model: [["larger", "Larger text"], ["contrast", "High contrast"], ["keyboard", "On-screen keyboard"]]
+
+        Rectangle {
+          id: choice
+
+          required property var modelData
+          required property int index
+          readonly property bool on: chosen[modelData[0]]
+          readonly property color ink: activeFocus ? root.background : root.foreground
+
+          objectName: modelData[0]
+          width: list.width
+          height: root.size(44)
+          color: activeFocus ? root.foreground : over.containsMouse ? root.shade : root.background
+          Keys.onUpPressed: index ? access.show(index - 1) : button.forceActiveFocus()
+          Keys.onDownPressed: access.show(index + 1)
+          Keys.onReturnPressed: event => event.isAutoRepeat || press()
+          Keys.onEnterPressed: event => event.isAutoRepeat || press()
+          Keys.onSpacePressed: event => event.isAutoRepeat || press()
+          Keys.onEscapePressed: access.close()
+          Keys.onTabPressed: words.step(button, 1) || root.back()
+          Keys.onBacktabPressed: root.back()
+
+          function press() {
+            const name = modelData[0];
+            chosen[name] = !chosen[name];
+            if (!memory.item)
+              return;
+            memory.item[name] = chosen[name];
+            memory.item.setValue(name, chosen[name]);
+            memory.item.sync();
+          }
+
+          Rectangle {
+            width: parent.width
+            height: 1
+            visible: choice.index > 0 && !choice.activeFocus
+            color: root.line
+          }
+
+          Body {
+            anchors.left: parent.left
+            anchors.leftMargin: root.size(16)
+            anchors.verticalCenter: parent.verticalCenter
+            text: choice.modelData[1]
+            color: choice.ink
+          }
+
+          Rectangle {
+            anchors.right: turned.left
+            anchors.rightMargin: root.size(8)
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.size(8)
+            height: root.size(8)
+            color: choice.on ? choice.ink : "transparent"
+            border.color: choice.ink
+          }
+
+          Display {
+            id: turned
+
+            anchors.right: parent.right
+            anchors.rightMargin: root.size(16)
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.pixel(11) / 11 * 21
+            size: 11
+            text: choice.on ? "ON" : "OFF"
+            color: choice.ink
+          }
+
+          MouseArea {
+            id: over
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              choice.forceActiveFocus();
+              choice.press();
+            }
+          }
+        }
       }
 
-      Text {
-        id: label
-
-        anchors.centerIn: parent
-        text: "ACCESSIBILITY"
-        color: button.lit ? root.background : root.foreground
-        font.family: root.displayFamily
-        font.pixelSize: root.size(11)
-        font.letterSpacing: root.size(11) * 0.08
-      }
-
-      MouseArea {
-        id: hovered
-
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: button.press()
+      Body {
+        objectName: "notKept"
+        width: parent.width
+        padding: root.size(8)
+        leftPadding: root.size(16)
+        horizontalAlignment: Text.AlignLeft
+        visible: !memory.item
+        text: "Only until you log in"
       }
     }
   }

@@ -1,7 +1,9 @@
 mod clock;
 mod feeds;
+mod finger;
 mod front;
 mod guard;
+mod login;
 mod pam;
 mod picker;
 mod pipe;
@@ -42,8 +44,14 @@ fn harden() {
 
 fn main() -> ExitCode {
     log::start("lock");
-    harden();
     let words: Vec<_> = std::env::args_os().skip(1).collect();
+    if words
+        .first()
+        .is_some_and(|word| guard::is(word, login::WORD))
+    {
+        return login::run(&words[1..]);
+    }
+    harden();
     if words
         .first()
         .is_some_and(|word| guard::is(word, guard::WORD))

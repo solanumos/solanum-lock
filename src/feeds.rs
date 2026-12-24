@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use solanum_common::bus::dunst::{Dunst, Note};
 use solanum_common::bus::logind::{Logind, Power};
@@ -9,16 +9,19 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
-use solanum_common::sway::{EventType, ipc};
-use solanum_common::{log, words};
+use solanum_common::sway::{EventType, Sway, ipc};
+use solanum_common::{fs, log, paths, words};
 
 use crate::screen::Message;
 use crate::settings::Notes;
 use crate::text;
+use crate::you;
 
 const AGAIN: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(5);
 const LINE: usize = 60;
+const WEATHER: u64 = 64 * 1024;
+const KEPT: Duration = Duration::from_secs(3 * 60 * 60);
 const SHOWN: usize = 3;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
 const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
@@ -28,6 +31,12 @@ const DUNST: &str = "org.dunstproject.cmd0";
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+#[derive(Default, PartialEq)]
+pub struct Noted {
+    pub count: Option<String>,
+    pub lines: Vec<String>,
+}
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(work) {
@@ -48,8 +57,8 @@ fn wait(watch: &mut Option<Watch>) -> bool {
 fn battery_line(battery: &Battery) -> String {
     let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
     match battery.charge {
-        Charge::Charging => words::t("CHG %d", &[&percent]),
-        _ => words::t("BAT %d", &[&percent]),
+        Charge::Charging => words::t("Battery %d%%, charging", &[&percent]),
+        _ => words::t("Battery %d%%", &[&percent]),
     }
 }
 
@@ -82,7 +91,7 @@ fn track_line(players: &[Player]) -> Option<String> {
     let said = if artists.is_empty() {
         title
     } else {
-        format!("{title} · {artists}")
+        format!("{title}, {artists}")
     };
     let said = match player.playback {
         Playback::Paused => words::t("Paused: %s", &[&said]),
@@ -110,17 +119,37 @@ pub fn track(sender: Sender<Message>) {
     });
 }
 
+fn weather_line() -> Option<String> {
+    let text = fs::read_text(&paths::cache().join("weather.json"), WEATHER).ok()?;
+    let weather: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let fetched = Duration::from_secs(weather["fetched"].as_u64()?);
+    let age = SystemTime::now().duration_since(UNIX_EPOCH.checked_add(fetched)?);
+    let line = text::line(weather["summary"].as_str()?, LINE);
+    (age.is_ok_and(|age| age < KEPT) && !line.is_empty()).then_some(line)
+}
+
+pub fn weather(sender: Sender<Message>) {
+    spawn("weather", move || {
+        while sender.send(Message::Weather(weather_line())) {
+            thread::sleep(AGAIN);
+        }
+    });
+}
+
 fn note_line(note: &Note) -> String {
     let summary = text::plain(&note.summary);
     let body = text::plain(&text::untagged(&note.body));
     let said = match (summary.is_empty(), body.is_empty()) {
-        (false, false) => format!("{summary} · {body}"),
+        (false, false) => {
+            let side = text::side(&summary);
+            format!("{side}{} · {}", text::apart(&summary), text::apart(&body))
+        }
         (false, true) => summary,
         _ => body,
     };
     let app = text::plain(&note.app);
     let said = match (app.is_empty(), said.is_empty()) {
-        (false, false) => format!("{app}: {said}"),
+        (false, false) => format!("{}: {}", text::apart(&app), text::apart(&said)),
         (false, true) => app,
         (true, false) => said,
         (true, true) => words::t("Notification", &[]),
@@ -161,9 +190,9 @@ struct Since {
     before: Option<(usize, usize)>,
 }
 
-fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<String> {
+fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
     let Ok(history) = dunst.history() else {
-        return Vec::new();
+        return Noted::default();
     };
     let on_screen = dunst.shown().unwrap_or(0) as usize + dunst.waiting().unwrap_or(0) as usize;
     let fresh: Vec<&Note> = history
@@ -175,10 +204,13 @@ fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<
     let still = shown_before.saturating_sub(older.saturating_sub(before));
     let count = fresh.len() + on_screen.saturating_sub(still);
     if count == 0 || quiet(bus, dunst) {
-        return Vec::new();
+        return Noted::default();
     }
     if notes != Notes::Text || fresh.is_empty() {
-        return vec![counted(count)];
+        return Noted {
+            count: Some(counted(count)),
+            lines: Vec::new(),
+        };
     }
     let mut lines: Vec<String> = fresh
         .iter()
@@ -189,7 +221,7 @@ fn note_lines(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Vec<
     if more > 0 {
         lines.push(words::t("and %d more", &[&more]));
     }
-    lines
+    Noted { count: None, lines }
 }
 
 pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
@@ -204,8 +236,8 @@ pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
             before: None,
         };
         loop {
-            let lines = note_lines(&bus, &dunst, notes, &mut since);
-            if !sender.send(Message::Notes(lines)) || !wait(&mut watch) {
+            let noted = noted(&bus, &dunst, notes, &mut since);
+            if !sender.send(Message::Notes(noted)) || !wait(&mut watch) {
                 return;
             }
         }
@@ -245,15 +277,29 @@ fn keyboard() -> Option<String> {
     let size = u32::from_ne_bytes(*rest.first_chunk::<4>()?);
     let inputs: Vec<serde_json::Value> =
         serde_json::from_reader(sway.take(u64::from(size))).ok()?;
-    inputs
-        .iter()
-        .filter(|input| input["type"] == "keyboard")
-        .find_map(|input| {
-            input["xkb_active_layout_name"]
-                .as_str()
-                .map(|name| text::line(name, LINE))
-                .filter(|name| !name.is_empty())
-        })
+    let several = |input: &&serde_json::Value| {
+        let layouts = input["xkb_layout_names"].as_array();
+        input["type"] == "keyboard" && layouts.is_some_and(|layouts| layouts.len() > 1)
+    };
+    inputs.iter().filter(several).find_map(|input| {
+        input["xkb_active_layout_name"]
+            .as_str()
+            .map(|name| text::line(name, LINE))
+            .filter(|name| !name.is_empty())
+    })
+}
+
+pub fn password(sender: Sender<Message>) {
+    spawn("password", move || {
+        sender.send(Message::Bare(you::bare()));
+    });
+}
+
+pub fn screens_on() {
+    let lit = Sway::connect().and_then(|mut sway| sway.run("output * power on"));
+    if let Err(error) = lit {
+        log::warn(format_args!("the screens may stay off: {error}"));
+    }
 }
 
 pub fn powers(sender: Sender<Message>) {

@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "solanum-common"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "async-io",
  "cairo-rs",
@@ -957,6 +957,7 @@ name = "solanum-lock"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "pangocairo",
  "serde_json",
  "solanum-common",
  "zeroize",

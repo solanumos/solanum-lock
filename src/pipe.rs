@@ -1,7 +1,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::OpenOptionsExt;
+
+const HEARD_FD: libc::c_int = 3;
+const SAID_FD: libc::c_int = 4;
 
 pub enum Forked {
     Child,
@@ -74,6 +77,35 @@ pub fn close_from(first: libc::c_int) -> io::Result<()> {
         unsafe { libc::close(fd) };
     }
     Ok(())
+}
+
+pub fn apart(heard: File, said: File) -> io::Result<(File, File)> {
+    let check = |done: libc::c_int| {
+        if done < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(done)
+        }
+    };
+    let heard = heard.into_raw_fd();
+    let said = said.into_raw_fd();
+    unsafe {
+        let heard = check(libc::fcntl(heard, libc::F_DUPFD_CLOEXEC, 10))?;
+        let said = check(libc::fcntl(said, libc::F_DUPFD_CLOEXEC, 10))?;
+        check(libc::dup3(heard, HEARD_FD, libc::O_CLOEXEC))?;
+        check(libc::dup3(said, SAID_FD, libc::O_CLOEXEC))?;
+        close_from(SAID_FD + 1)?;
+        let null = check(libc::open(
+            c"/dev/null".as_ptr(),
+            libc::O_RDWR | libc::O_CLOEXEC,
+        ))?;
+        check(libc::dup2(null, 0))?;
+        check(libc::dup2(null, 1))?;
+        if null > 2 {
+            libc::close(null);
+        }
+        Ok((File::from_raw_fd(HEARD_FD), File::from_raw_fd(SAID_FD)))
+    }
 }
 
 pub fn reap(pid: libc::pid_t) -> Option<libc::c_int> {

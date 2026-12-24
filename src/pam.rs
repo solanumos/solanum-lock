@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::{FromRawFd, IntoRawFd};
 use std::ptr;
 
 use zeroize::Zeroize;
@@ -12,6 +11,7 @@ use crate::secret::Secret;
 use crate::you;
 
 const SERVICE: &CStr = c"solanum-lock";
+const NO_READER: &CStr = c"lock.invalid";
 const SUCCESS: c_int = 0;
 const BUFFER_ERROR: c_int = 5;
 const CONVERSATION_ERROR: c_int = 19;
@@ -20,9 +20,8 @@ const SHOWN: c_int = 2;
 const ERROR: c_int = 3;
 const INFO: c_int = 4;
 const REFRESH: c_int = 0x0010;
+const REMOTE: c_int = 4;
 const MOST: c_int = 32;
-const REQUEST_FD: c_int = 3;
-const ANSWER_FD: c_int = 4;
 const LONGEST: usize = 255;
 pub const TOLD: u8 = b'm';
 pub const MESSAGES: usize = 4;
@@ -67,6 +66,7 @@ unsafe extern "C" {
         conversation: *const Conversation,
         handle: *mut *mut Handle,
     ) -> c_int;
+    fn pam_set_item(handle: *mut Handle, kind: c_int, item: *const c_void) -> c_int;
     fn pam_authenticate(handle: *mut Handle, flags: c_int) -> c_int;
     fn pam_setcred(handle: *mut Handle, flags: c_int) -> c_int;
     fn pam_end(handle: *mut Handle, status: c_int) -> c_int;
@@ -161,35 +161,6 @@ unsafe extern "C" fn talk(
     SUCCESS
 }
 
-fn apart(request: File, answer: File) -> io::Result<(File, File)> {
-    let check = |done: c_int| {
-        if done < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(done)
-        }
-    };
-    let request = request.into_raw_fd();
-    let answer = answer.into_raw_fd();
-    unsafe {
-        let request = check(libc::fcntl(request, libc::F_DUPFD_CLOEXEC, 10))?;
-        let answer = check(libc::fcntl(answer, libc::F_DUPFD_CLOEXEC, 10))?;
-        check(libc::dup3(request, REQUEST_FD, libc::O_CLOEXEC))?;
-        check(libc::dup3(answer, ANSWER_FD, libc::O_CLOEXEC))?;
-        pipe::close_from(ANSWER_FD + 1)?;
-        let null = check(libc::open(
-            c"/dev/null".as_ptr(),
-            libc::O_RDWR | libc::O_CLOEXEC,
-        ))?;
-        check(libc::dup2(null, 0))?;
-        check(libc::dup2(null, 1))?;
-        if null > 2 {
-            libc::close(null);
-        }
-        Ok((File::from_raw_fd(REQUEST_FD), File::from_raw_fd(ANSWER_FD)))
-    }
-}
-
 pub fn run(request: File, answer: File) -> ! {
     std::process::exit(serve(request, answer))
 }
@@ -203,7 +174,7 @@ fn failed(why: impl std::fmt::Display) -> c_int {
 }
 
 fn serve(request: File, answer: File) -> c_int {
-    let (mut request, answer) = match apart(request, answer) {
+    let (mut request, answer) = match pipe::apart(request, answer) {
         Ok(ends) => ends,
         Err(error) => return failed(error),
     };
@@ -230,6 +201,7 @@ fn serve(request: File, answer: File) -> c_int {
     if status != SUCCESS {
         return failed(format_args!("pam_start says {status}"));
     }
+    unsafe { pam_set_item(handle, REMOTE, NO_READER.as_ptr().cast()) };
     loop {
         let mut header = [0; 4];
         if request.read_exact(&mut header).is_err() {

@@ -13,20 +13,24 @@ Rectangle {
   property bool shifted: false
   property bool signs: false
   readonly property var letters: ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]
-  readonly property var marks: ["1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\",.<>/?\\|"]
+  readonly property var marks: ["1234567890", "!@#$%^&*()", "-_=+[]{};:`", "'\",.<>/?\\|~"]
   readonly property int unit: Math.round(48 * factor)
   readonly property int gap: Math.round(6 * factor)
+  readonly property int wholeWidth: 12 * 48 + 13 * 6
+  readonly property int wholeHeight: 5 * 48 + 6 * 6
 
   signal typed
   signal entered
 
   function type(text) {
+    target.forceActiveFocus();
     target.insert(target.cursorPosition, shifted ? text.toUpperCase() : text);
     shifted = false;
     typed();
   }
 
   function erase() {
+    target.forceActiveFocus();
     if (target.cursorPosition > 0)
       target.remove(target.cursorPosition - 1, target.cursorPosition);
     typed();
@@ -45,6 +49,7 @@ Rectangle {
     id: key
 
     property string label
+    property int size: 22
     property real span: 1
     property bool lit: false
 
@@ -60,7 +65,10 @@ Rectangle {
       text: key.label
       color: area.pressed || key.lit ? keys.paper : keys.ink
       font.family: keys.family
-      font.pixelSize: Math.round(18 * keys.factor)
+      font.pixelSize: Math.max(1, Math.round(key.size * keys.factor / 11)) * 11
+      font.hintingPreference: Font.PreferFullHinting
+      renderType: Text.NativeRendering
+      antialiasing: false
     }
 
     MouseArea {
@@ -105,7 +113,8 @@ Rectangle {
       spacing: keys.gap
 
       Key {
-        label: "Shift"
+        label: "SHIFT"
+        size: 11
         span: 2
         lit: keys.shifted
         visible: !keys.signs
@@ -114,24 +123,28 @@ Rectangle {
 
       Key {
         label: keys.signs ? "abc" : "?123"
+        size: 11
         span: 2
         onHit: keys.signs = !keys.signs
       }
 
       Key {
-        label: "Space"
+        label: "SPACE"
+        size: 11
         span: 4
         onHit: keys.type(" ")
       }
 
       Key {
-        label: "Delete"
+        label: "DELETE"
+        size: 11
         span: 2
         onHit: keys.erase()
       }
 
       Key {
-        label: "Enter"
+        label: "ENTER"
+        size: 11
         span: 2
         onHit: keys.enter()
       }
