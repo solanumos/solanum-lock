@@ -308,11 +308,16 @@ pub fn powers(sender: Sender<Message>) {
             return;
         };
         let logind = Logind::new(&bus);
-        let found = POWERS
-            .into_iter()
-            .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
-            .collect();
-        sender.send(Message::Powers(found));
+        loop {
+            let found = POWERS
+                .into_iter()
+                .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
+                .collect();
+            if !sender.send(Message::Powers(found)) {
+                return;
+            }
+            thread::sleep(AGAIN);
+        }
     });
 }
 
@@ -325,7 +330,7 @@ fn method(power: Power) -> &'static str {
     }
 }
 
-pub fn power(power: Power) {
+pub fn power(sender: Sender<Message>, power: Power) {
     spawn("power", move || {
         let done = Bus::system().and_then(|bus| {
             bus.call::<_, ()>(
@@ -338,6 +343,7 @@ pub fn power(power: Power) {
         });
         if let Err(error) = done {
             log::warn(format_args!("logind didn't {power:?}: {error}"));
+            sender.send(Message::Held);
         }
     });
 }

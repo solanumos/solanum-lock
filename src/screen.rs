@@ -74,6 +74,7 @@ pub enum Message {
     Notes(Noted),
     Layout(Option<String>),
     Powers(Vec<Power>),
+    Held,
     Bare(bool),
 }
 
@@ -472,6 +473,7 @@ pub struct Screen {
     pressed: Option<(Place, Power)>,
     chosen: Option<usize>,
     sure: Option<(Power, Instant)>,
+    held: bool,
 }
 
 fn put<T: PartialEq>(held: &mut T, new: T) -> Act {
@@ -547,6 +549,7 @@ impl Screen {
             pressed: None,
             chosen: None,
             sure: None,
+            held: false,
         })
     }
 
@@ -666,7 +669,7 @@ impl Screen {
         if sym.is_modifier_key() || (key.repeat && self.chosen.is_some()) {
             return Act::REDRAW;
         }
-        let asked = self.sure.is_some();
+        let asked = std::mem::take(&mut self.held) || self.sure.is_some();
         if let Some(act) = self.choose(sym) {
             return act;
         }
@@ -756,7 +759,9 @@ impl Screen {
             return false;
         }
         log::info(format_args!("asking logind to {power:?}"));
-        feeds::power(power);
+        if let Some(sender) = self.sender.clone() {
+            feeds::power(sender, power);
+        }
         true
     }
 
@@ -794,7 +799,8 @@ impl Screen {
             return Act::NONE;
         }
         self.pressed = power.map(|power| (place.clone(), power));
-        let aside = self.pressed.is_none() && self.sure.take().is_some();
+        let held = std::mem::take(&mut self.held);
+        let aside = self.pressed.is_none() && self.sure.take().is_some() || held;
         if self.pressed.is_some() || aside {
             Act::REDRAW
         } else {
@@ -837,6 +843,10 @@ impl Screen {
                 _ => "Press it again to shut down",
             };
             return Some((words::t(words, &[]), true));
+        }
+        if self.held {
+            let said = "An update or a backup may still be running. Try again later";
+            return Some((words::t(said, &[]), true));
         }
         if self.pending {
             return Some((words::t("Checking…", &[]), false));
@@ -1338,7 +1348,14 @@ impl Program for Screen {
             Message::Weather(line) => put(&mut self.weather, line),
             Message::Notes(notes) => put(&mut self.notes, notes),
             Message::Layout(line) => put(&mut self.layout, line),
-            Message::Powers(found) => put(&mut self.powers, found),
+            Message::Powers(found) => {
+                if self.powers != found {
+                    self.chosen = None;
+                    self.sure = None;
+                }
+                put(&mut self.powers, found)
+            }
+            Message::Held => put(&mut self.held, true),
             Message::Bare(bare) => {
                 self.bare = bare;
                 Act::NONE
