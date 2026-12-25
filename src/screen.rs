@@ -470,6 +470,7 @@ pub struct Screen {
     name: String,
     time: Time,
     pending: bool,
+    sent: usize,
     next: bool,
     wrong: bool,
     full: bool,
@@ -547,6 +548,7 @@ impl Screen {
             name: text::line(&you::called(), NAME),
             time,
             pending: false,
+            sent: 0,
             next: false,
             wrong: false,
             full: false,
@@ -651,6 +653,7 @@ impl Screen {
         if sent.is_ok() {
             sent = self.request.write_all(self.secret.bytes());
         }
+        self.sent = self.secret.chars();
         self.secret.wipe();
         self.full = false;
         self.felt = None;
@@ -1099,8 +1102,13 @@ impl Screen {
         };
         canvas.frame(area, 2, self.colours.fg);
         let room = usize::try_from((width - 2 * sizes.gap) / (2 * sizes.dot)).unwrap_or(0);
+        let (count, colour) = if self.pending && self.secret.is_empty() {
+            (self.sent, self.colours.muted)
+        } else {
+            (self.secret.chars(), self.colours.fg)
+        };
         let shown = if self.settings.dots {
-            self.secret.chars().min(room)
+            count.min(room)
         } else {
             0
         };
@@ -1115,7 +1123,7 @@ impl Screen {
                     width: sizes.dot,
                     height: sizes.dot,
                 },
-                self.colours.fg,
+                colour,
             );
         }
         height
