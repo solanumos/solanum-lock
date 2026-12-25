@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use solanum_common::bus::dunst::{Dunst, Note};
 use solanum_common::bus::logind::{Logind, Power};
@@ -24,6 +24,7 @@ const LINE: usize = 60;
 const WEATHER: u64 = 64 * 1024;
 const KEPT: Duration = Duration::from_secs(3 * 60 * 60);
 const SHOWN: usize = 3;
+const STAY: Duration = Duration::from_secs(10);
 const LOW: u32 = 15;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
 const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
@@ -52,14 +53,18 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     }
 }
 
-fn wait(watch: &mut Option<Watch>) -> bool {
+fn wait_for(watch: &mut Option<Watch>, limit: Duration) -> bool {
     match watch {
-        Some(watch) => watch.wait(AGAIN).is_ok(),
+        Some(watch) => watch.wait(limit).is_ok(),
         None => {
-            thread::sleep(AGAIN);
+            thread::sleep(limit);
             true
         }
     }
+}
+
+fn wait(watch: &mut Option<Watch>) -> bool {
+    wait_for(watch, AGAIN)
 }
 
 fn left(battery: &Battery) -> Left {
@@ -227,6 +232,17 @@ fn quiet(bus: &Bus, dunst: &Dunst) -> bool {
 struct Since {
     started: SystemTime,
     before: Option<(usize, usize)>,
+    open: (usize, Instant),
+}
+
+impl Since {
+    fn stay(&self) -> Duration {
+        let (open, at) = self.open;
+        if open == 0 {
+            return Duration::ZERO;
+        }
+        STAY.saturating_sub(at.elapsed())
+    }
 }
 
 fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
@@ -241,11 +257,19 @@ fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
     let older = history.len() - fresh.len();
     let (before, shown_before) = *since.before.get_or_insert((older, on_screen));
     let still = shown_before.saturating_sub(older.saturating_sub(before));
-    let count = fresh.len() + on_screen.saturating_sub(still);
+    let open = on_screen.saturating_sub(still);
+    let at = if open > since.open.0 {
+        Instant::now()
+    } else {
+        since.open.1
+    };
+    since.open = (open, at);
+    let stays = open > 0 && since.stay().is_zero();
+    let count = fresh.len() + open;
     if count == 0 || quiet(bus, dunst) {
         return Noted::default();
     }
-    if notes != Notes::Text || fresh.is_empty() {
+    if notes != Notes::Text || (fresh.is_empty() && !stays) {
         return Noted {
             count: Some(counted(count)),
             lines: Vec::new(),
@@ -256,9 +280,15 @@ fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
         .take(SHOWN)
         .map(|note| note_line(note))
         .collect();
-    let more = count - lines.len();
+    let more = count - lines.len() - if stays { open } else { 0 };
     if more > 0 {
         lines.push(words::t("and %d more", &[&more]));
+    }
+    if stays {
+        lines.push(match open {
+            1 => words::t("1 notification is open on the desktop", &[]),
+            _ => words::t("%d notifications are open on the desktop", &[&open]),
+        });
     }
     Noted { count: None, lines }
 }
@@ -273,10 +303,13 @@ pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
         let mut since = Since {
             started,
             before: None,
+            open: (0, Instant::now()),
         };
         loop {
             let noted = noted(&bus, &dunst, notes, &mut since);
-            if !sender.send(Message::Notes(noted)) || !wait(&mut watch) {
+            let stay = since.stay();
+            let limit = if stay.is_zero() { AGAIN } else { stay };
+            if !sender.send(Message::Notes(noted)) || !wait_for(&mut watch, limit) {
                 return;
             }
         }
