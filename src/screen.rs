@@ -16,7 +16,7 @@ use solanum_common::theme::{Colour, Theme};
 use solanum_common::{log, words};
 
 use crate::clock::{self, Time};
-use crate::feeds::{self, Noted};
+use crate::feeds::{self, Left, Noted};
 use crate::finger::{self, Finger};
 use crate::guard;
 use crate::pam;
@@ -68,7 +68,7 @@ pub enum Message {
     Late(u64),
     Gone,
     Finger(Finger),
-    Battery(Option<String>),
+    Battery(Option<Left>),
     Track(Option<String>),
     Weather(Option<String>),
     Notes(Noted),
@@ -482,7 +482,7 @@ pub struct Screen {
     unlocking: bool,
     reader: Option<Finger>,
     felt: Option<Finger>,
-    battery: Option<String>,
+    battery: Option<Left>,
     track: Option<String>,
     weather: Option<String>,
     notes: Noted,
@@ -981,9 +981,22 @@ impl Screen {
             .iter()
             .flat_map(|note| wrapped(canvas, row(note.clone(), sizes.leading), wide))
             .collect();
-        let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather, &self.battery]
+        let line = |low: bool| {
+            let left = self.battery.as_ref().filter(|left| left.low == low);
+            left.map(|left| &left.line)
+        };
+        let warned = line(true).is_some();
+        if let Some(low) = line(true) {
+            let low = Row {
+                colour: self.colours.fg,
+                ..row(low.clone(), sizes.gap)
+            };
+            rows.extend(wrapped(canvas, low, wide));
+        }
+        let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather]
             .into_iter()
             .flatten()
+            .chain(line(false))
             .map(String::as_str)
             .filter(|part| !part.is_empty())
             .collect();
@@ -992,7 +1005,8 @@ impl Screen {
             let lines = flow(canvas, (Face::Body, sizes.body), &parts, JOINT, wide);
             for (at, line) in lines.into_iter().enumerate() {
                 let line = format!("{side}{}", text::apart(&line));
-                rows.push(row(line, if at == 0 { sizes.gap } else { sizes.leading }));
+                let first = at == 0 && !warned;
+                rows.push(row(line, if first { sizes.gap } else { sizes.leading }));
             }
         }
         if let Some(first) = rows.first_mut() {

@@ -24,6 +24,7 @@ const LINE: usize = 60;
 const WEATHER: u64 = 64 * 1024;
 const KEPT: Duration = Duration::from_secs(3 * 60 * 60);
 const SHOWN: usize = 3;
+const LOW: u32 = 15;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
 const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -32,6 +33,12 @@ const DUNST: &str = "org.dunstproject.cmd0";
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+#[derive(PartialEq)]
+pub struct Left {
+    pub line: String,
+    pub low: bool,
+}
 
 #[derive(Default, PartialEq)]
 pub struct Noted {
@@ -55,12 +62,16 @@ fn wait(watch: &mut Option<Watch>) -> bool {
     }
 }
 
-fn battery_line(battery: &Battery) -> String {
+fn left(battery: &Battery) -> Left {
     let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
-    match battery.charge {
+    let drains = matches!(battery.charge, Charge::Discharging | Charge::Empty);
+    let low = drains && percent <= LOW;
+    let line = match battery.charge {
         Charge::Charging => words::t("Battery %d%%, charging", &[&percent]),
+        _ if low => words::t("Battery %d%%. Plug in the charger", &[&percent]),
         _ => words::t("Battery %d%%", &[&percent]),
-    }
+    };
+    Left { line, low }
 }
 
 pub fn battery(sender: Sender<Message>) {
@@ -75,7 +86,7 @@ pub fn battery(sender: Sender<Message>) {
                 .display()
                 .ok()
                 .flatten()
-                .map(|battery| battery_line(&battery));
+                .map(|battery| left(&battery));
             if !sender.send(Message::Battery(line)) || !wait(&mut watch) {
                 return;
             }
