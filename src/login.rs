@@ -33,7 +33,7 @@ fn chosen(text: &str) -> &'static str {
 fn why(code: Option<i32>, said: &str) -> String {
     match code {
         Some(DISMISSED | NOT_ALLOWED) => t(
-            "No administrator allowed it, so the login screen stays as it is",
+            "No password was given, so the login screen stays as it is",
             &[],
         ),
         _ => t("The login screen didn't change: %s", &[&said]),
