@@ -1,4 +1,5 @@
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -379,6 +380,25 @@ pub fn scale(sender: Sender<Message>) {
             .filter(|factor| (0.5..=4.0).contains(factor));
         if let Some(factor) = factor {
             sender.send(Message::Scale(factor));
+        }
+    });
+}
+
+fn runs(name: &str) -> bool {
+    let me = unsafe { libc::getuid() };
+    std::fs::read_dir("/proc").is_ok_and(|all| {
+        all.flatten().any(|each| {
+            each.metadata().is_ok_and(|about| about.uid() == me)
+                && std::fs::read_to_string(each.path().join("comm"))
+                    .is_ok_and(|said| said.trim_end() == name)
+        })
+    })
+}
+
+pub fn keys(sender: Sender<Message>) {
+    spawn("keys", move || {
+        if runs("wvkbd-mobintl") {
+            sender.send(Message::Keys);
         }
     });
 }

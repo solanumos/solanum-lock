@@ -3,6 +3,7 @@ mod feeds;
 mod finger;
 mod front;
 mod guard;
+mod keys;
 mod login;
 mod pam;
 mod picker;

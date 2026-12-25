@@ -14,11 +14,13 @@ use solanum_common::pixels::{
 };
 use solanum_common::theme::{Colour, Theme};
 use solanum_common::{log, words};
+use zeroize::Zeroize;
 
 use crate::clock::{self, Time};
 use crate::feeds::{self, Left, Noted};
 use crate::finger::{self, Finger};
 use crate::guard;
+use crate::keys::{Keys, Stroke};
 use crate::pam;
 use crate::pipe;
 use crate::secret::Secret;
@@ -43,6 +45,10 @@ const LEADING: i32 = 4;
 const FIELD: i32 = 352;
 const MEASURE: i32 = 528;
 const DOT: i32 = 8;
+const KEY: i32 = 48;
+const BETWEEN: i32 = 6;
+const ACROSS: i32 = 12;
+const DOWN: i32 = 5;
 const JOINT: &str = "\u{2069}  ·  \u{2068}";
 const NAME: usize = 60;
 const LINE: usize = 60;
@@ -76,6 +82,7 @@ pub enum Message {
     Powers(Vec<Power>),
     Held,
     Woke,
+    Keys,
     Bare(bool),
     Scale(f64),
 }
@@ -84,6 +91,7 @@ pub enum Message {
 enum Word {
     Layout,
     Power(Power),
+    Key(Stroke),
 }
 
 struct Guard {
@@ -278,6 +286,8 @@ struct Colours {
     fg: Colour,
     muted: Colour,
     shade: Colour,
+    panel: Colour,
+    line: Colour,
 }
 
 struct Row {
@@ -316,6 +326,8 @@ struct Sizes {
     corner: i32,
     field: i32,
     dot: i32,
+    key: i32,
+    between: i32,
     apart: i32,
     reach: i32,
     pad: i32,
@@ -344,6 +356,8 @@ impl Sizes {
             corner: length(CORNER),
             field: length(FIELD),
             dot: length(DOT),
+            key: length(KEY),
+            between: length(BETWEEN),
             apart: grown(APART),
             reach: grown(REACH),
             pad: grown(PAD),
@@ -495,6 +509,7 @@ pub struct Screen {
     chosen: Option<usize>,
     sure: Option<(Power, Instant)>,
     held: bool,
+    keys: Keys,
 }
 
 fn put<T: PartialEq>(held: &mut T, new: T) -> Act {
@@ -533,6 +548,8 @@ impl Screen {
                 fg: theme.colour("fg"),
                 muted: theme.colour("fg-2"),
                 shade: theme.colour("dim"),
+                panel: theme.colour("raise"),
+                line: theme.colour("line"),
             },
             scale: 1.0,
             sizes: Sizes::at(1.0),
@@ -573,6 +590,7 @@ impl Screen {
             chosen: None,
             sure: None,
             held: false,
+            keys: Keys::default(),
         })
     }
 
@@ -714,9 +732,7 @@ impl Screen {
         if self.unlocking {
             return Act::NONE;
         }
-        self.next = false;
-        self.wrong = false;
-        self.felt = None;
+        self.edited();
         let held = key.modifiers;
         if sym == Keysym::Escape || (held.ctrl && (sym == Keysym::u || sym == Keysym::U)) {
             self.secret.wipe();
@@ -741,8 +757,50 @@ impl Screen {
         if text.is_empty() || text.chars().any(char::is_control) {
             return Act::REDRAW;
         }
+        self.push(text);
+        Act::REDRAW
+    }
+
+    fn edited(&mut self) {
+        self.next = false;
+        self.wrong = false;
+        self.felt = None;
+    }
+
+    fn push(&mut self, text: &str) {
         if !self.secret.push(text) || self.secret.is_full() {
             self.full = true;
+        }
+    }
+
+    fn strike(&mut self, stroke: Stroke) -> Act {
+        if self.unlocking {
+            return Act::NONE;
+        }
+        self.sure = None;
+        self.chosen = None;
+        match stroke {
+            Stroke::Shift => self.keys.shift(),
+            Stroke::Signs => self.keys.turn(),
+            Stroke::Enter => {
+                let act = self.submit();
+                return Act {
+                    redraw: true,
+                    ..act
+                };
+            }
+            Stroke::Delete => {
+                self.edited();
+                self.secret.pop();
+                self.full = false;
+            }
+            Stroke::Letter(letter) => {
+                self.edited();
+                let mut room = [0; 4];
+                let typed = self.keys.typed(letter);
+                self.push(typed.encode_utf8(&mut room));
+                room.zeroize();
+            }
         }
         Act::REDRAW
     }
@@ -849,6 +907,7 @@ impl Screen {
                 Word::Power(power) => {
                     self.ask(power);
                 }
+                Word::Key(stroke) => return self.strike(stroke),
             }
         }
         Act::REDRAW
@@ -1038,6 +1097,20 @@ impl Screen {
         top + high + self.sizes.gap
     }
 
+    fn board(&self, canvas: &Canvas<'_>) -> (i32, i32, i32, i32) {
+        if !self.keys.shown {
+            return (0, 0, 0, 0);
+        }
+        let sizes = self.sizes;
+        let whole = ACROSS * KEY + (ACROSS + 1) * BETWEEN;
+        let fits = (canvas.width() - 2 * sizes.pad) * KEY / whole;
+        let key = sizes.key.min(fits).max(1);
+        let between = sizes.between.min(key);
+        let width = ACROSS * key + (ACROSS + 1) * between;
+        let height = DOWN * key + (DOWN + 1) * between;
+        (key, between, width, height + sizes.gap)
+    }
+
     fn tall(&self, canvas: &Canvas<'_>) -> i32 {
         canvas.measure(Face::Display, self.sizes.heading, "M").1 + 2 * self.sizes.gap
     }
@@ -1075,12 +1148,18 @@ impl Screen {
             told.splice(..0, lost);
         }
         let ceiling = self.ceiling(canvas);
-        let floor = canvas.height() - sizes.margin - high(&below) - more;
+        let (_, _, _, board) = self.board(canvas);
+        let floor = canvas.height() - sizes.margin - high(&below) - board - more;
         let above = rows
             .first()
             .filter(|row| row.face == Face::Display)
             .map_or(0, |row| air(row.size));
-        let middle = (canvas.height() - block - above) / 2;
+        let edges = if self.keys.shown {
+            ceiling + floor
+        } else {
+            canvas.height()
+        };
+        let middle = (edges - block - above) / 2;
         Page {
             rows,
             lead,
@@ -1240,6 +1319,58 @@ impl Screen {
         }
     }
 
+    fn draw_keys(&mut self, place: &Place, canvas: &mut Canvas<'_>, bottom: i32) {
+        let (key, between, width, tall) = self.board(canvas);
+        if tall == 0 {
+            return;
+        }
+        let high = tall - self.sizes.gap;
+        let area = Rect {
+            x: (canvas.width() - width) / 2,
+            y: bottom - high,
+            width,
+            height: high,
+        };
+        canvas.rect(area, self.colours.bg);
+        canvas.frame(area, 1, self.colours.line);
+        let mut top = area.y + between;
+        for row in self.keys.rows() {
+            let wide = |span: i32| span * key + (span - 1) * between;
+            let whole: i32 = row.iter().map(|cap| wide(cap.span) + between).sum();
+            let mut left = (canvas.width() - whole + between) / 2;
+            for cap in row {
+                let area = Rect {
+                    x: left,
+                    y: top,
+                    width: wide(cap.span),
+                    height: key,
+                };
+                let word = Word::Key(cap.stroke);
+                let (ground, ink) = match self.inks(place, word, cap.lit) {
+                    (ground, _) if ground == self.colours.bg => {
+                        (self.colours.panel, self.colours.fg)
+                    }
+                    inks => inks,
+                };
+                canvas.rect(area, ground);
+                canvas.frame(area, 1, self.colours.line);
+                let size = if cap.span == 1 {
+                    self.sizes.heading
+                } else {
+                    self.sizes.label
+                };
+                let (wide, line) = canvas.measure(Face::Display, size, &cap.label);
+                let x = area.x + (area.width - wide) / 2;
+                let y = area.y + (area.height - line) / 2;
+                canvas.text(Face::Display, size, x, y, &cap.label, ink);
+                let words = self.buttons.entry(place.clone()).or_default();
+                words.push((area, word));
+                left += area.width + between;
+            }
+            top += key + between;
+        }
+    }
+
     fn power_buttons(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
         let size = self.sizes.label;
         let (top, high) = self.reach(canvas);
@@ -1331,6 +1462,7 @@ impl Screen {
             middle(canvas, row, bottom);
             bottom -= row.above;
         }
+        self.draw_keys(place, canvas, bottom);
         self.power_buttons(place, canvas);
     }
 }
@@ -1356,6 +1488,7 @@ impl Program for Screen {
         }
         feeds::password(sender.clone());
         feeds::scale(sender.clone());
+        feeds::keys(sender.clone());
         feeds::waking(sender.clone(), self.settings.weather);
         if self.settings.battery {
             feeds::battery(sender.clone());
@@ -1472,6 +1605,7 @@ impl Program for Screen {
             Message::Scale(scale) => put(&mut self.scale, scale),
             Message::Held => put(&mut self.held, true),
             Message::Woke => self.look(),
+            Message::Keys => put(&mut self.keys.shown, true),
             Message::Bare(bare) => {
                 self.bare = bare;
                 Act::NONE
