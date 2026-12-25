@@ -315,6 +315,11 @@ struct Sizes {
     corner: i32,
     field: i32,
     dot: i32,
+    apart: i32,
+    reach: i32,
+    pad: i32,
+    leading: i32,
+    measure: i32,
 }
 
 impl Sizes {
@@ -325,6 +330,7 @@ impl Sizes {
             steps.max(1) * LABEL
         };
         let length = |base: i32| ((f64::from(base) * fit).round() as i32).max(1);
+        let grown = |base: i32| length(base).max(base);
         Sizes {
             large: pixel(LARGE),
             small: pixel(SMALL),
@@ -337,6 +343,11 @@ impl Sizes {
             corner: length(CORNER),
             field: length(FIELD),
             dot: length(DOT),
+            apart: grown(APART),
+            reach: grown(REACH),
+            pad: grown(PAD),
+            leading: grown(LEADING),
+            measure: grown(MEASURE),
         }
     }
 }
@@ -932,7 +943,7 @@ impl Screen {
             rows.push(row(Face::Body, sizes.body, message, muted, lead));
             lead = sizes.gap;
         }
-        let wide = MEASURE.min(canvas.width() - 2 * sizes.corner);
+        let wide = sizes.measure.min(canvas.width() - 2 * sizes.corner);
         let rows = rows.into_iter().flat_map(|row| wrapped(canvas, row, wide));
         (rows.collect(), lead)
     }
@@ -952,7 +963,7 @@ impl Screen {
             .notes
             .lines
             .iter()
-            .flat_map(|note| wrapped(canvas, row(note.clone(), LEADING), wide))
+            .flat_map(|note| wrapped(canvas, row(note.clone(), sizes.leading), wide))
             .collect();
         let parts: Vec<&str> = [&self.notes.count, &self.track, &self.weather, &self.battery]
             .into_iter()
@@ -965,7 +976,7 @@ impl Screen {
             let lines = flow(canvas, (Face::Body, sizes.body), &parts, JOINT, wide);
             for (at, line) in lines.into_iter().enumerate() {
                 let line = format!("{side}{}", text::apart(&line));
-                rows.push(row(line, if at == 0 { sizes.gap } else { LEADING }));
+                rows.push(row(line, if at == 0 { sizes.gap } else { sizes.leading }));
             }
         }
         if let Some(first) = rows.first_mut() {
@@ -976,7 +987,7 @@ impl Screen {
 
     fn reach(&self, canvas: &Canvas<'_>) -> (i32, i32) {
         let (_, line) = canvas.measure(Face::Display, self.sizes.label, "M");
-        let high = REACH.max(line);
+        let high = self.sizes.reach.max(line);
         let top = self.sizes.corner - air(self.sizes.label) - (high - line) / 2;
         (top, high)
     }
@@ -1013,12 +1024,16 @@ impl Screen {
         let mut told: Vec<String> = self.told.iter().flat_map(|told| lines(told)).collect();
         let kept = count(&lines(&self.prompt()));
         let block = high(&rows) + lead + self.tall(canvas) + sizes.gap + kept;
-        let mut under = if loud && !told.is_empty() { LEADING } else { 0 };
-        let last = (sizes.gap + label).max(LEADING + count(&lost));
+        let mut under = if loud && !told.is_empty() {
+            sizes.leading
+        } else {
+            0
+        };
+        let last = (sizes.gap + label).max(sizes.leading + count(&lost));
         let more = (count(&said) - kept).max(0) + under + count(&told) + last;
         let asks = self.sure.is_some() && !self.away;
         if asks {
-            under = LEADING;
+            under = sizes.leading;
             told.splice(..0, lost);
         }
         let ceiling = self.ceiling(canvas);
@@ -1063,9 +1078,9 @@ impl Screen {
     fn inverted(&self, canvas: &mut Canvas<'_>, face: Face, size: u32, x: i32, y: i32, text: &str) {
         let (width, height) = canvas.measure(face, size, text);
         let area = Rect {
-            x: x - PAD,
+            x: x - self.sizes.pad,
             y,
-            width: width + 2 * PAD,
+            width: width + 2 * self.sizes.pad,
             height,
         };
         canvas.rect(area, self.colours.fg);
@@ -1158,9 +1173,9 @@ impl Screen {
                 self.inverted(canvas, Face::Display, sizes.label, x, top, text);
             } else {
                 let area = Rect {
-                    x: x - PAD,
+                    x: x - self.sizes.pad,
                     y: top,
-                    width: width + 2 * PAD,
+                    width: width + 2 * self.sizes.pad,
                     height: canvas.measure(Face::Display, sizes.label, text).1,
                 };
                 let (ground, ink) = self.inks(place, Word::Layout, false);
@@ -1181,19 +1196,19 @@ impl Screen {
             let text = label(*power);
             let (width, line) = canvas.measure(Face::Display, size, &text);
             let area = Rect {
-                x: right - width - PAD,
+                x: right - width - self.sizes.pad,
                 y: top,
-                width: width + 2 * PAD,
+                width: width + 2 * self.sizes.pad,
                 height: high,
             };
             let word = Word::Power(*power);
             let (ground, ink) = self.inks(place, word, self.chosen == Some(at));
             canvas.rect(area, ground);
             let y = top + (high - line) / 2;
-            canvas.text(Face::Display, size, area.x + PAD, y, &text, ink);
+            canvas.text(Face::Display, size, area.x + self.sizes.pad, y, &text, ink);
             let words = self.buttons.entry(place.clone()).or_default();
             words.push((area, word));
-            right -= width + APART;
+            right -= width + self.sizes.apart;
         }
     }
 
