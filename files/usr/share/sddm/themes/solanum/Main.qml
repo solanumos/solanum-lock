@@ -31,6 +31,7 @@ Rectangle {
   property bool capitals: false
   property string alphabet: ""
   property bool checking: false
+  property int sent: 0
   property bool next: false
   property bool failed: false
   property string told: ""
@@ -121,6 +122,7 @@ Rectangle {
     if (checking || asked && !password.text)
       return;
     const secret = password.text;
+    sent = secret.length;
     password.text = "";
     checking = true;
     patience.restart();
@@ -567,6 +569,11 @@ Rectangle {
         }
 
         Row {
+          id: dots
+
+          readonly property bool sent: root.checking && password.length === 0
+          readonly property int count: sent ? root.sent : password.length
+
           objectName: "dots"
           anchors.left: parent.left
           anchors.leftMargin: root.size(11)
@@ -574,12 +581,12 @@ Rectangle {
           spacing: root.size(8)
 
           Repeater {
-            model: Math.max(0, Math.min(password.length, Math.floor((field.width - root.size(22)) / root.size(16))))
+            model: Math.max(0, Math.min(dots.count, Math.floor((field.width - root.size(22)) / root.size(16))))
 
             Rectangle {
               width: root.size(8)
               height: root.size(8)
-              color: root.foreground
+              color: dots.sent ? root.muted : root.foreground
             }
           }
         }
