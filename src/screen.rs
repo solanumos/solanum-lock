@@ -1107,24 +1107,29 @@ impl Screen {
         } else {
             (self.secret.chars(), self.colours.fg)
         };
-        let shown = if self.settings.dots {
-            count.min(room)
-        } else {
-            0
-        };
+        let count = if self.settings.dots { count } else { 0 };
+        let over = count > room;
         let start = area.x + sizes.gap;
         let middle = top + (height - sizes.dot) / 2;
-        for index in 0..shown {
-            let x = start + 2 * sizes.dot * i32::try_from(index).unwrap_or(0);
-            canvas.rect(
-                Rect {
-                    x,
-                    y: middle,
-                    width: sizes.dot,
-                    height: sizes.dot,
-                },
-                colour,
-            );
+        let mut square = |x: i32, side: i32, colour: Colour| {
+            let area = Rect {
+                x,
+                y: middle + (sizes.dot - side) / 2,
+                width: side,
+                height: side,
+            };
+            canvas.rect(area, colour);
+        };
+        let aside = if over && count % 2 == 1 { sizes.dot } else { 0 };
+        for index in usize::from(over)..count.min(room) {
+            let at = 2 * sizes.dot * i32::try_from(index).unwrap_or(0);
+            square(start + aside + at, sizes.dot, colour);
+        }
+        if over {
+            let small = (sizes.dot / 4).max(1);
+            for at in 0..3 {
+                square(start + at * 3 * small / 2, small, self.colours.muted);
+            }
         }
         height
     }
