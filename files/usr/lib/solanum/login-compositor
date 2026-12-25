@@ -36,4 +36,8 @@ KEYS=$(
     if (within || !done) keys()
   }
 ' "$own" >"$config"
+sockets="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+for socket in "$sockets"/wayland-*[0-9]; do
+  [ ! -S "$socket" ] || flock -n "$socket.lock" rm -f "$socket" "$socket.lock"
+done
 exec weston --config="$config" --shell=kiosk "$@"
