@@ -1240,6 +1240,29 @@ impl Screen {
             words.push((area, word));
             right -= width + self.sizes.apart;
         }
+        if !self.powers.is_empty() {
+            let first = right + self.sizes.apart - self.sizes.pad;
+            self.tab_cap(canvas, first, top + high / 2);
+        }
+    }
+
+    fn tab_cap(&self, canvas: &mut Canvas<'_>, first: i32, middle: i32) {
+        let (size, pad) = (self.sizes.label, self.sizes.leading);
+        let text = words::t("TAB", &[]);
+        let (width, line) = canvas.measure(Face::Display, size, &text);
+        let high = (5 * pad).max(line);
+        let area = Rect {
+            x: first - 3 * pad - width,
+            y: middle - high / 2,
+            width: width + 2 * pad,
+            height: high,
+        };
+        if area.x < pad {
+            return;
+        }
+        canvas.frame(area, 1, self.colours.muted);
+        let y = middle - line / 2;
+        canvas.text(Face::Display, size, area.x + pad, y, &text, self.colours.fg);
     }
 
     fn paint(&mut self, place: &Place, canvas: &mut Canvas<'_>) {
