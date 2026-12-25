@@ -148,6 +148,33 @@ pub fn weather(sender: Sender<Message>) {
     });
 }
 
+pub fn waking(sender: Sender<Message>, weather: bool) {
+    spawn("waking", move || {
+        let Ok(mut watch) = Bus::system().and_then(|bus| Logind::new(&bus).watch()) else {
+            return;
+        };
+        loop {
+            if !sender.send(Message::Woke) {
+                return;
+            }
+            if weather {
+                sender.send(Message::Weather(weather_line()));
+            }
+            loop {
+                match watch.wait(AGAIN) {
+                    Ok(Some(signal)) if signal.member == "PrepareForSleep" => {
+                        if let Ok(false) = signal.message.body().deserialize::<bool>() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        }
+    });
+}
+
 fn note_line(note: &Note) -> String {
     let summary = text::plain(&note.summary);
     let body = text::plain(&text::untagged(&note.body));

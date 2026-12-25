@@ -75,6 +75,7 @@ pub enum Message {
     Layout(Option<String>),
     Powers(Vec<Power>),
     Held,
+    Woke,
     Bare(bool),
     Scale(f64),
 }
@@ -615,6 +616,13 @@ impl Screen {
             }
         }
         Act::REDRAW
+    }
+
+    fn look(&mut self) -> Act {
+        let time = clock::now(self.settings.half);
+        let changed = time.clock != self.time.clock || time.date != self.time.date;
+        self.time = time;
+        if changed { Act::REDRAW } else { Act::NONE }
     }
 
     fn near(&mut self) {
@@ -1348,6 +1356,7 @@ impl Program for Screen {
         }
         feeds::password(sender.clone());
         feeds::scale(sender.clone());
+        feeds::waking(sender.clone(), self.settings.weather);
         if self.settings.battery {
             feeds::battery(sender.clone());
         }
@@ -1419,16 +1428,9 @@ impl Program for Screen {
             self.secret.wipe();
             self.full = false;
         }
-        let time = clock::now(self.settings.half);
-        let changed = time.clock != self.time.clock || time.date != self.time.date;
-        let wait = time.wait;
-        self.time = time;
-        let act = if changed || left {
-            Act::REDRAW
-        } else {
-            Act::NONE
-        };
-        act.after(wait)
+        let act = self.look();
+        let act = if left { Act::REDRAW } else { act };
+        act.after(self.time.wait)
     }
 
     fn message(&mut self, message: Message) -> Act {
@@ -1469,6 +1471,7 @@ impl Program for Screen {
             }
             Message::Scale(scale) => put(&mut self.scale, scale),
             Message::Held => put(&mut self.held, true),
+            Message::Woke => self.look(),
             Message::Bare(bare) => {
                 self.bare = bare;
                 Act::NONE
