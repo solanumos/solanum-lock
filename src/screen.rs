@@ -895,6 +895,10 @@ impl Screen {
             }
             _ => {}
         }
+        if self.chosen.is_some() {
+            let said = "Enter to press  ·  Left and Right to move  ·  Esc for the password";
+            return Some((words::t(said, &[]), false));
+        }
         if !self.settings.dots {
             return Some((self.prompt(), false));
         }
@@ -1100,7 +1104,11 @@ impl Screen {
             width,
             height,
         };
-        canvas.frame(area, 2, self.colours.fg);
+        if self.chosen.is_some() {
+            canvas.frame(area, 1, self.colours.muted);
+        } else {
+            canvas.frame(area, 2, self.colours.fg);
+        }
         let room = usize::try_from((width - 2 * sizes.gap) / (2 * sizes.dot)).unwrap_or(0);
         let (count, colour) = if self.pending && self.secret.is_empty() {
             (self.sent, self.colours.muted)
