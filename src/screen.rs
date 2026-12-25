@@ -861,6 +861,11 @@ impl Screen {
         }
     }
 
+    fn blamed(&self) -> bool {
+        let caps = self.settings.caps_lock && self.caps;
+        caps && self.wrong && !self.pending && !self.away && !self.held
+    }
+
     fn status(&self) -> Option<(String, bool)> {
         if self.away {
             return Some((words::t("Another window has the keyboard", &[]), true));
@@ -878,6 +883,10 @@ impl Screen {
         }
         if self.pending {
             return Some((words::t("Checking…", &[]), false));
+        }
+        if self.blamed() {
+            let said = "That password isn't right. Caps Lock is on";
+            return Some((words::t(said, &[]), true));
         }
         if self.wrong {
             return Some((words::t("That password isn't right", &[]), true));
@@ -1176,7 +1185,7 @@ impl Screen {
                 parts.push((layout.to_uppercase(), false));
             }
         }
-        if self.settings.caps_lock && self.caps {
+        if self.settings.caps_lock && self.caps && !self.blamed() {
             parts.push((words::t("CAPS LOCK", &[]), true));
         }
         let measured: Vec<i32> = parts
