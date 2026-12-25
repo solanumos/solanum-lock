@@ -913,7 +913,7 @@ impl Screen {
         }
         if self.full {
             return Some((
-                words::t("That's as long as a password goes here", &[]),
+                words::t("No more characters fit. Press Esc to start again", &[]),
                 false,
             ));
         }
