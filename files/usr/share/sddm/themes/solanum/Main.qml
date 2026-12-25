@@ -65,7 +65,7 @@ Rectangle {
   }
 
   function edge(held) {
-    return held && root.contrast ? 4 : 2;
+    return (held ? 2 : 1) * (root.contrast ? 2 : 1);
   }
 
   function folded(name) {
@@ -488,7 +488,7 @@ Rectangle {
         width: field.width
         height: root.size(50)
         color: root.background
-        border.color: typedName.activeFocus ? root.foreground : root.line
+        border.color: typedName.activeFocus ? root.foreground : root.muted
         border.width: root.edge(typedName.activeFocus)
 
         TextField {
@@ -537,7 +537,7 @@ Rectangle {
         width: Math.min(root.size(352), root.width - 2 * root.size(11))
         height: root.size(50)
         color: root.background
-        border.color: password.activeFocus ? root.foreground : root.line
+        border.color: password.activeFocus ? root.foreground : root.muted
         border.width: root.edge(password.activeFocus)
 
         TextField {
