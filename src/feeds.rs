@@ -428,7 +428,7 @@ pub fn powers(sender: Sender<Message>) {
         loop {
             let found = POWERS
                 .into_iter()
-                .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
+                .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes | Allowed::Ask)))
                 .collect();
             if !sender.send(Message::Powers(found)) {
                 return;
