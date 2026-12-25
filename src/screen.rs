@@ -1393,7 +1393,8 @@ impl Screen {
             words.push((area, word));
             right -= width + self.sizes.apart;
         }
-        if !self.powers.is_empty() {
+        let typed = self.settings.dots && self.chosen.is_none() && !self.secret.is_empty();
+        if !self.powers.is_empty() && !typed {
             let first = right + self.sizes.apart - self.sizes.pad;
             self.tab_cap(canvas, first, top + high / 2);
         }
