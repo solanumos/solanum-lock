@@ -626,7 +626,7 @@ Rectangle {
         objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(implicitWidth, root.width - 2 * root.size(28))
-        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length || !password.focus ? " " : "Type your password, then press Enter"
         color: loud ? root.background : root.muted
 
         Plate {
