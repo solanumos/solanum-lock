@@ -573,6 +573,8 @@ Rectangle {
 
           readonly property bool sent: root.checking && password.length === 0
           readonly property int count: sent ? root.sent : password.length
+          readonly property int room: Math.max(0, Math.floor((field.width - root.size(22)) / root.size(16)))
+          readonly property bool over: count > room
 
           objectName: "dots"
           anchors.left: parent.left
@@ -581,12 +583,38 @@ Rectangle {
           spacing: root.size(8)
 
           Repeater {
-            model: Math.max(0, Math.min(dots.count, Math.floor((field.width - root.size(22)) / root.size(16))))
+            model: Math.min(dots.count, dots.room)
 
-            Rectangle {
+            Item {
+              id: dot
+
+              required property int index
+              readonly property bool more: dots.over && index === 0
+
               width: root.size(8)
               height: root.size(8)
-              color: dots.sent ? root.muted : root.foreground
+
+              Rectangle {
+                x: dots.over && dots.count % 2 ? parent.width : 0
+                width: parent.width
+                height: parent.height
+                visible: !dot.more
+                color: dots.sent ? root.muted : root.foreground
+              }
+
+              Repeater {
+                model: dot.more ? 3 : 0
+
+                Rectangle {
+                  required property int index
+
+                  x: index * 3 * root.size(1)
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: root.size(2)
+                  height: root.size(2)
+                  color: root.muted
+                }
+              }
             }
           }
         }
