@@ -945,7 +945,7 @@ impl Screen {
             return Some((words::t(words, &[]), true));
         }
         if self.held {
-            let said = "An update or a backup may still be running. Try again later";
+            let said = "An update or a backup may still be running, or somebody else is logged in";
             return Some((words::t(said, &[]), true));
         }
         if self.pending {
