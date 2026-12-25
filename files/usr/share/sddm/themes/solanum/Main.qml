@@ -28,6 +28,7 @@ Rectangle {
   readonly property var layout: keyboard.layouts && keyboard.layouts.length > 1 && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   readonly property bool capsLock: keyboard.capsLock || capitals
+  readonly property bool blamed: capsLock && failed && !checking && sure === ""
   property bool capitals: false
   property string alphabet: ""
   property bool checking: false
@@ -626,7 +627,7 @@ Rectangle {
         objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(implicitWidth, root.width - 2 * root.size(28))
-        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length || !password.focus ? " " : "Type your password, then press Enter"
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.blamed ? "That password isn't right. Caps Lock is on" : root.failed ? "That password isn't right" : password.length || !password.focus ? " " : "Type your password, then press Enter"
         color: loud ? root.background : root.muted
 
         Plate {
@@ -667,7 +668,7 @@ Rectangle {
 
     Display {
       objectName: "caps"
-      visible: root.capsLock
+      visible: root.capsLock && !root.blamed
       size: 11
       text: "CAPS LOCK"
       color: root.background
