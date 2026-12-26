@@ -1395,8 +1395,7 @@ impl Screen {
         }
         let typed = self.settings.dots && self.chosen.is_none() && !self.secret.is_empty();
         if !self.powers.is_empty() && !typed {
-            let first = right + self.sizes.apart - self.sizes.pad;
-            self.tab_cap(canvas, first, top + high / 2);
+            self.tab_cap(canvas, right + self.sizes.apart, top + high / 2);
         }
     }
 
@@ -1405,8 +1404,9 @@ impl Screen {
         let text = words::t("TAB", &[]);
         let (width, line) = canvas.measure(Face::Display, size, &text);
         let high = (5 * pad).max(line);
+        let apart = self.sizes.apart;
         let area = Rect {
-            x: first - 3 * pad - width,
+            x: first - apart - width - 2 * pad,
             y: middle - high / 2,
             width: width + 2 * pad,
             height: high,
@@ -1415,6 +1415,12 @@ impl Screen {
             return;
         }
         canvas.frame(area, 1, self.colours.muted);
+        let between = Rect {
+            x: first - apart / 2,
+            width: 1,
+            ..area
+        };
+        canvas.rect(between, self.colours.muted);
         let y = middle - line / 2;
         canvas.text(Face::Display, size, area.x + pad, y, &text, self.colours.fg);
     }
