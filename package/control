@@ -7,7 +7,7 @@ Provides: sddm-theme
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-lock
-Description: the lock screen and the login screen for Solanum
+Description: The lock screen and the login screen of Solanum
  Solanum's lock screen, on Sway's session lock, with Super+L or the system
  menu: the clock, the date and your name, a message, the layout and Caps
  Lock, the battery, the playing track, notifications and the power buttons,
