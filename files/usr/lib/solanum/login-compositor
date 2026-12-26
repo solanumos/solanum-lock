@@ -38,6 +38,7 @@ KEYS=$(
 ' "$own" >"$config"
 sockets="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" page= shown= stopped=
 read -r _ _ _ helper _ <"/proc/$PPID/stat"
+pgrep -x sddm-helper 2>/dev/null | grep -qx "$helper" || helper=
 up() {
   for socket in "$sockets"/wayland-*[0-9]; do
     [ ! -S "$socket" ] || return 0
@@ -61,7 +62,7 @@ cleared
 alone() {
   systemctl is-active --quiet sddm.service && ! pgrep -x sddm-helper | grep -qvx "$helper"
 }
-[ -n "$shown" ] && alone || exit "$status"
+[ -n "$helper" ] && [ -n "$shown" ] && alone || exit "$status"
 (
   trap '' TERM INT HUP
   [ -z "$stopped" ] || { sleep 5 && alone; } || exit
