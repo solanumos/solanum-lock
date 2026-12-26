@@ -166,10 +166,8 @@ pub fn run(request: File, answer: File) -> ! {
 }
 
 fn failed(why: impl std::fmt::Display) -> c_int {
-    let _ = writeln!(
-        io::stderr(),
-        "solanum-lock: the PAM child can't start: {why}"
-    );
+    let said = format!("solanum-lock: the PAM child can't start: {why}\n");
+    let _ = io::stderr().write_all(said.as_bytes());
     1
 }
 

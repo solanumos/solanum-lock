@@ -1,13 +1,13 @@
 Package: solanum-lock
 Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, pkexec, weston, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
+Depends: ${shlibs:Depends}, solanum-desktop, swaylock, sddm, pkexec, weston, procps, qt6-wayland, qml6-module-qtquick-controls, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtcore, libglib2.0-bin
 Suggests: fprintd
 Provides: sddm-theme
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-lock
-Description: the lock screen and the login screen for Solanum
+Description: The lock screen and the login screen of Solanum
  Solanum's lock screen, on Sway's session lock, with Super+L or the system
  menu: the clock, the date and your name, a message, the layout and Caps
  Lock, the battery, the playing track, notifications and the power buttons,

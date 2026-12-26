@@ -169,10 +169,8 @@ pub fn start() -> io::Result<(libc::pid_t, Ends)> {
 }
 
 fn failed(why: impl std::fmt::Display) -> c_int {
-    let _ = writeln!(
-        io::stderr(),
-        "solanum-lock: a finger can't unlock here: {why}"
-    );
+    let said = format!("solanum-lock: a finger can't unlock here: {why}\n");
+    let _ = io::stderr().write_all(said.as_bytes());
     1
 }
 

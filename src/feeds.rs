@@ -1,7 +1,8 @@
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use solanum_common::bus::dunst::{Dunst, Note};
 use solanum_common::bus::logind::{Logind, Power};
@@ -9,6 +10,7 @@ use solanum_common::bus::mpris::{Mpris, Playback, Player};
 use solanum_common::bus::upower::{Battery, Charge, Upower};
 use solanum_common::bus::{Allowed, Bus, Props, Watch};
 use solanum_common::pixels::Sender;
+use solanum_common::run::Limit;
 use solanum_common::sway::{EventType, Sway, ipc};
 use solanum_common::{fs, log, paths, words};
 
@@ -23,6 +25,8 @@ const LINE: usize = 60;
 const WEATHER: u64 = 64 * 1024;
 const KEPT: Duration = Duration::from_secs(3 * 60 * 60);
 const SHOWN: usize = 3;
+const STAY: Duration = Duration::from_secs(10);
+const LOW: u32 = 15;
 const QUIET: [&str; 3] = ["do-not-disturb", "focus", "sharing"];
 const POWERS: [Power; 3] = [Power::Suspend, Power::Restart, Power::PowerOff];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -31,6 +35,12 @@ const DUNST: &str = "org.dunstproject.cmd0";
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+#[derive(PartialEq)]
+pub struct Left {
+    pub line: String,
+    pub low: bool,
+}
 
 #[derive(Default, PartialEq)]
 pub struct Noted {
@@ -44,22 +54,30 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     }
 }
 
-fn wait(watch: &mut Option<Watch>) -> bool {
+fn wait_for(watch: &mut Option<Watch>, limit: Duration) -> bool {
     match watch {
-        Some(watch) => watch.wait(AGAIN).is_ok(),
+        Some(watch) => watch.wait(limit).is_ok(),
         None => {
-            thread::sleep(AGAIN);
+            thread::sleep(limit);
             true
         }
     }
 }
 
-fn battery_line(battery: &Battery) -> String {
+fn wait(watch: &mut Option<Watch>) -> bool {
+    wait_for(watch, AGAIN)
+}
+
+fn left(battery: &Battery) -> Left {
     let percent = battery.percent.round().clamp(0.0, 100.0) as u32;
-    match battery.charge {
+    let drains = matches!(battery.charge, Charge::Discharging | Charge::Empty);
+    let low = drains && percent <= LOW;
+    let line = match battery.charge {
         Charge::Charging => words::t("Battery %d%%, charging", &[&percent]),
+        _ if low => words::t("Battery %d%%. Plug in the charger", &[&percent]),
         _ => words::t("Battery %d%%", &[&percent]),
-    }
+    };
+    Left { line, low }
 }
 
 pub fn battery(sender: Sender<Message>) {
@@ -74,7 +92,7 @@ pub fn battery(sender: Sender<Message>) {
                 .display()
                 .ok()
                 .flatten()
-                .map(|battery| battery_line(&battery));
+                .map(|battery| left(&battery));
             if !sender.send(Message::Battery(line)) || !wait(&mut watch) {
                 return;
             }
@@ -136,6 +154,33 @@ pub fn weather(sender: Sender<Message>) {
     });
 }
 
+pub fn waking(sender: Sender<Message>, weather: bool) {
+    spawn("waking", move || {
+        let Ok(mut watch) = Bus::system().and_then(|bus| Logind::new(&bus).watch()) else {
+            return;
+        };
+        loop {
+            if !sender.send(Message::Woke) {
+                return;
+            }
+            if weather {
+                sender.send(Message::Weather(weather_line()));
+            }
+            loop {
+                match watch.wait(AGAIN) {
+                    Ok(Some(signal)) if signal.member == "PrepareForSleep" => {
+                        if let Ok(false) = signal.message.body().deserialize::<bool>() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        }
+    });
+}
+
 fn note_line(note: &Note) -> String {
     let summary = text::plain(&note.summary);
     let body = text::plain(&text::untagged(&note.body));
@@ -188,6 +233,17 @@ fn quiet(bus: &Bus, dunst: &Dunst) -> bool {
 struct Since {
     started: SystemTime,
     before: Option<(usize, usize)>,
+    open: (usize, Instant),
+}
+
+impl Since {
+    fn stay(&self) -> Duration {
+        let (open, at) = self.open;
+        if open == 0 {
+            return Duration::ZERO;
+        }
+        STAY.saturating_sub(at.elapsed())
+    }
 }
 
 fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
@@ -202,11 +258,19 @@ fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
     let older = history.len() - fresh.len();
     let (before, shown_before) = *since.before.get_or_insert((older, on_screen));
     let still = shown_before.saturating_sub(older.saturating_sub(before));
-    let count = fresh.len() + on_screen.saturating_sub(still);
+    let open = on_screen.saturating_sub(still);
+    let at = if open > since.open.0 {
+        Instant::now()
+    } else {
+        since.open.1
+    };
+    since.open = (open, at);
+    let stays = open > 0 && since.stay().is_zero();
+    let count = fresh.len() + open;
     if count == 0 || quiet(bus, dunst) {
         return Noted::default();
     }
-    if notes != Notes::Text || fresh.is_empty() {
+    if notes != Notes::Text || (fresh.is_empty() && !stays) {
         return Noted {
             count: Some(counted(count)),
             lines: Vec::new(),
@@ -217,9 +281,15 @@ fn noted(bus: &Bus, dunst: &Dunst, notes: Notes, since: &mut Since) -> Noted {
         .take(SHOWN)
         .map(|note| note_line(note))
         .collect();
-    let more = count - lines.len();
+    let more = count - lines.len() - if stays { open } else { 0 };
     if more > 0 {
         lines.push(words::t("and %d more", &[&more]));
+    }
+    if stays {
+        lines.push(match open {
+            1 => words::t("1 notification is open on the desktop", &[]),
+            _ => words::t("%d notifications are open on the desktop", &[&open]),
+        });
     }
     Noted { count: None, lines }
 }
@@ -234,10 +304,13 @@ pub fn notes(sender: Sender<Message>, notes: Notes, started: SystemTime) {
         let mut since = Since {
             started,
             before: None,
+            open: (0, Instant::now()),
         };
         loop {
             let noted = noted(&bus, &dunst, notes, &mut since);
-            if !sender.send(Message::Notes(noted)) || !wait(&mut watch) {
+            let stay = since.stay();
+            let limit = if stay.is_zero() { AGAIN } else { stay };
+            if !sender.send(Message::Notes(noted)) || !wait_for(&mut watch, limit) {
                 return;
             }
         }
@@ -295,11 +368,55 @@ pub fn password(sender: Sender<Message>) {
     });
 }
 
+pub fn scale(sender: Sender<Message>) {
+    spawn("scale", move || {
+        let args = ["get", "org.gnome.desktop.interface", "text-scaling-factor"];
+        let said = Limit::secs(PATIENCE.as_secs()).english();
+        let factor = said
+            .capture("gsettings", &args)
+            .ok()
+            .filter(|said| said.ok())
+            .and_then(|said| said.text().trim().parse().ok())
+            .filter(|factor| (0.5..=4.0).contains(factor));
+        if let Some(factor) = factor {
+            sender.send(Message::Scale(factor));
+        }
+    });
+}
+
+fn runs(name: &str) -> bool {
+    let me = unsafe { libc::getuid() };
+    std::fs::read_dir("/proc").is_ok_and(|all| {
+        all.flatten().any(|each| {
+            each.metadata().is_ok_and(|about| about.uid() == me)
+                && std::fs::read_to_string(each.path().join("comm"))
+                    .is_ok_and(|said| said.trim_end() == name)
+        })
+    })
+}
+
+pub fn keys(sender: Sender<Message>) {
+    spawn("keys", move || {
+        if runs("wvkbd-mobintl") {
+            sender.send(Message::Keys);
+        }
+    });
+}
+
 pub fn screens_on() {
     let lit = Sway::connect().and_then(|mut sway| sway.run("output * power on"));
     if let Err(error) = lit {
         log::warn(format_args!("the screens may stay off: {error}"));
     }
+}
+
+pub fn next_layout() {
+    spawn("switch", || {
+        let next = "input type:keyboard xkb_switch_layout next";
+        if let Err(error) = Sway::connect().and_then(|mut sway| sway.run(next)) {
+            log::warn(format_args!("the layout stays as it is: {error}"));
+        }
+    });
 }
 
 pub fn powers(sender: Sender<Message>) {
@@ -308,11 +425,16 @@ pub fn powers(sender: Sender<Message>) {
             return;
         };
         let logind = Logind::new(&bus);
-        let found = POWERS
-            .into_iter()
-            .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes)))
-            .collect();
-        sender.send(Message::Powers(found));
+        loop {
+            let found = POWERS
+                .into_iter()
+                .filter(|power| matches!(logind.can(*power), Ok(Allowed::Yes | Allowed::Ask)))
+                .collect();
+            if !sender.send(Message::Powers(found)) {
+                return;
+            }
+            thread::sleep(AGAIN);
+        }
     });
 }
 
@@ -325,7 +447,7 @@ fn method(power: Power) -> &'static str {
     }
 }
 
-pub fn power(power: Power) {
+pub fn power(sender: Sender<Message>, power: Power) {
     spawn("power", move || {
         let done = Bus::system().and_then(|bus| {
             bus.call::<_, ()>(
@@ -338,6 +460,7 @@ pub fn power(power: Power) {
         });
         if let Err(error) = done {
             log::warn(format_args!("logind didn't {power:?}: {error}"));
+            sender.send(Message::Held);
         }
     });
 }

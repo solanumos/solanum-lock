@@ -6,7 +6,8 @@ Rectangle {
   id: root
 
   readonly property bool contrast: chosen.contrast
-  readonly property real textScale: chosen.larger ? 1.5 : 1
+  readonly property int sharp: Math.max(1, Math.round(Math.min(width, height) / 1080))
+  readonly property real textScale: sharp * (chosen.larger ? 1.5 : 1)
   readonly property real snug: Math.min(1, height / 720)
   readonly property color background: config.background || "#000000"
   readonly property color foreground: config.foreground || "#FFFFFF"
@@ -27,10 +28,14 @@ Rectangle {
   readonly property var layout: keyboard.layouts && keyboard.layouts.length > 1 && keyboard.currentLayout >= 0 && keyboard.currentLayout < keyboard.layouts.length ? keyboard.layouts[keyboard.currentLayout] : null
   readonly property string layoutName: layout ? layout.longName || layout.shortName : ""
   readonly property bool capsLock: keyboard.capsLock || capitals
+  readonly property bool blamed: capsLock && failed && !checking && sure === ""
   property bool capitals: false
   property string alphabet: ""
   property bool checking: false
+  property int sent: 0
+  property bool next: false
   property bool failed: false
+  property string told: ""
   property string sure: ""
   property date now: new Date()
 
@@ -61,7 +66,7 @@ Rectangle {
   }
 
   function edge(held) {
-    return held && root.contrast ? 4 : 2;
+    return (held ? 2 : 1) * (root.contrast ? 2 : 1);
   }
 
   function folded(name) {
@@ -114,13 +119,20 @@ Rectangle {
   function login() {
     const asked = sure !== "";
     root.edited();
+    next = checking && password.text !== "";
     if (checking || asked && !password.text)
       return;
     const secret = password.text;
+    sent = secret.length;
     password.text = "";
     checking = true;
     patience.restart();
     sddm.login(root.userName, secret, root.sessionIndex);
+  }
+
+  function refused() {
+    checking = false;
+    failed = true;
   }
 
   function hasty(action) {
@@ -141,6 +153,8 @@ Rectangle {
 
   function edited() {
     failed = false;
+    told = "";
+    next = false;
     sure = "";
   }
 
@@ -281,9 +295,15 @@ Rectangle {
   Connections {
     target: sddm
 
+    function onInformationMessage(message) {
+      root.told = [root.told, message.trim()].filter(line => line).join("\n");
+    }
+
     function onLoginFailed() {
-      root.checking = false;
-      root.failed = true;
+      if (root.next)
+        again.restart();
+      else
+        root.refused();
     }
   }
 
@@ -298,6 +318,18 @@ Rectangle {
     id: think
 
     interval: 500
+  }
+
+  Timer {
+    id: again
+
+    interval: 500
+    onTriggered: {
+      const asked = root.next;
+      root.refused();
+      if (asked)
+        root.login();
+    }
   }
 
   Timer {
@@ -457,7 +489,7 @@ Rectangle {
         width: field.width
         height: root.size(50)
         color: root.background
-        border.color: typedName.activeFocus ? root.foreground : root.line
+        border.color: typedName.activeFocus ? root.foreground : root.muted
         border.width: root.edge(typedName.activeFocus)
 
         TextField {
@@ -506,7 +538,7 @@ Rectangle {
         width: Math.min(root.size(352), root.width - 2 * root.size(11))
         height: root.size(50)
         color: root.background
-        border.color: password.activeFocus ? root.foreground : root.line
+        border.color: password.activeFocus ? root.foreground : root.muted
         border.width: root.edge(password.activeFocus)
 
         TextField {
@@ -538,6 +570,13 @@ Rectangle {
         }
 
         Row {
+          id: dots
+
+          readonly property bool sent: root.checking && password.length === 0
+          readonly property int count: sent ? root.sent : password.length
+          readonly property int room: Math.max(0, Math.floor((field.width - root.size(22)) / root.size(16)))
+          readonly property bool over: count > room
+
           objectName: "dots"
           anchors.left: parent.left
           anchors.leftMargin: root.size(11)
@@ -545,12 +584,38 @@ Rectangle {
           spacing: root.size(8)
 
           Repeater {
-            model: Math.max(0, Math.min(password.length, Math.floor((field.width - root.size(22)) / root.size(16))))
+            model: Math.min(dots.count, dots.room)
 
-            Rectangle {
+            Item {
+              id: dot
+
+              required property int index
+              readonly property bool more: dots.over && index === 0
+
               width: root.size(8)
               height: root.size(8)
-              color: root.foreground
+
+              Rectangle {
+                x: dots.over && dots.count % 2 ? parent.width : 0
+                width: parent.width
+                height: parent.height
+                visible: !dot.more
+                color: dots.sent ? root.muted : root.foreground
+              }
+
+              Repeater {
+                model: dot.more ? 3 : 0
+
+                Rectangle {
+                  required property int index
+
+                  x: index * 3 * root.size(1)
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: root.size(2)
+                  height: root.size(2)
+                  color: root.muted
+                }
+              }
             }
           }
         }
@@ -562,7 +627,7 @@ Rectangle {
         objectName: "said"
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(implicitWidth, root.width - 2 * root.size(28))
-        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.failed ? "That password isn't right" : password.length ? " " : "Type your password, then press Enter"
+        text: root.sure ? "Press it again to " + (root.sure === "reboot" ? "restart" : "shut down") : root.checking ? "Checking…" : root.blamed ? "That password isn't right. Caps Lock is on" : root.failed ? "That password isn't right" : password.length || !password.focus ? " " : "Type your password, then press Enter"
         color: loud ? root.background : root.muted
 
         Plate {
@@ -579,16 +644,19 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.top: middle.bottom
     topPadding: root.size(4)
-    visible: root.sure !== ""
-    text: "What isn't saved is lost"
+    width: Math.min(implicitWidth, parent.width - 2 * root.size(28))
+    maximumLineCount: keys.visible ? 1 : 4
+    elide: Text.ElideRight
+    visible: text !== ""
+    text: root.sure ? "What isn't saved is lost" : root.told
   }
 
   Row {
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: middle.bottom
+    anchors.top: lost.visible ? lost.bottom : middle.bottom
     anchors.topMargin: root.size(11)
     spacing: root.size(22)
-    visible: !lost.visible
+    visible: root.sure === ""
 
     Display {
       objectName: "layout"
@@ -600,7 +668,7 @@ Rectangle {
 
     Display {
       objectName: "caps"
-      visible: root.capsLock
+      visible: root.capsLock && !root.blamed
       size: 11
       text: "CAPS LOCK"
       color: root.background

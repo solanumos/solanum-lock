@@ -36,4 +36,37 @@ KEYS=$(
     if (within || !done) keys()
   }
 ' "$own" >"$config"
-exec weston --config="$config" --shell=kiosk "$@"
+sockets="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" page= shown= stopped=
+read -r _ _ _ helper _ <"/proc/$PPID/stat"
+pgrep -x sddm-helper 2>/dev/null | grep -qx "$helper" || helper=
+up() {
+  for socket in "$sockets"/wayland-*[0-9]; do
+    [ ! -S "$socket" ] || return 0
+  done
+  return 1
+}
+trap '! up || shown=yes; stopped=yes; [ -z "$page" ] || kill "$page" 2>/dev/null' TERM INT HUP
+cleared() {
+  for socket in "$sockets"/wayland-*[0-9]; do
+    [ ! -S "$socket" ] || ! flock -n "$socket.lock" rm -f "$socket" "$socket.lock" || shown=yes
+  done
+}
+cleared
+setpriv --pdeathsig KILL weston --config="$config" --shell=kiosk "$@" &
+page=$!
+[ -z "$stopped" ] || kill "$page"
+wait "$page"
+status=$?
+[ -z "$stopped" ] || wait "$page"
+cleared
+alone() {
+  systemctl is-active --quiet sddm.service && ! pgrep -x sddm-helper | grep -qvx "$helper"
+}
+[ -n "$helper" ] && [ -n "$shown" ] && alone || exit "$status"
+(
+  trap '' TERM INT HUP
+  [ -z "$stopped" ] || { sleep 5 && alone; } || exit
+  logger -t solanum-lock "the login page ended before anyone logged in, so it starts again"
+  systemctl --no-block --no-ask-password restart sddm.service
+) </dev/null >/dev/null 2>&1 &
+exit "$status"
